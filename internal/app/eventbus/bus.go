@@ -20,7 +20,7 @@ func (b *EventBus) Publish(topic string, event any) {
 	hs := b.handlers[topic]
 	b.mu.RUnlock()
 	for _, h := range hs {
-		go h(event)
+		h(event)
 	}
 }
 

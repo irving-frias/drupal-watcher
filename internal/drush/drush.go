@@ -2,6 +2,7 @@ package drush
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,11 +13,9 @@ import (
 	"github.com/gen2brain/beeep"
 )
 
-
-
 var (
-	cachedCmd string
-	cmdMu     sync.RWMutex
+	cachedCmds = make(map[string]string)
+	cmdMu      sync.RWMutex
 )
 
 type DrushResult struct {
@@ -41,47 +40,83 @@ func init() {
 }
 
 func GetCmd(cfg DrushConfig) string {
-	if d := cfg.GetDrushCmd(); d != nil && *d != "" {
-		return *d
+	return getCmd(cfg, "")
+}
+
+func getCmd(cfg DrushConfig, dir string) string {
+	if cfg != nil {
+		if d := cfg.GetDrushCmd(); d != nil && *d != "" {
+			return *d
+		}
 	}
 
+	cacheKey := commandCacheKey(cfg, dir)
 	cmdMu.RLock()
-	if cachedCmd != "" {
-		cmdMu.RUnlock()
-		return cachedCmd
-	}
+	cached := cachedCmds[cacheKey]
 	cmdMu.RUnlock()
+	if cached != "" {
+		return cached
+	}
 
 	cmdMu.Lock()
 	defer cmdMu.Unlock()
-
-	if cachedCmd != "" {
-		return cachedCmd
+	if cached := cachedCmds[cacheKey]; cached != "" {
+		return cached
 	}
 
-	// Try to find drush in PATH first
+	resolved := "drush"
 	if path, err := exec.LookPath("drush"); err == nil {
-		cachedCmd = path
-		return path
-	}
-	// Try vendor/bin/drush relative to Drupal root
-	drupalRoot := cfg.GetDrupalRoot()
-	if drupalRoot != nil && *drupalRoot != "" {
-		vendorDrush := filepath.Join(*drupalRoot, "..", "vendor", "bin", "drush")
-		if _, err := os.Stat(vendorDrush); err == nil {
-			cachedCmd = vendorDrush
-			return vendorDrush
+		resolved = path
+	} else {
+		for _, root := range commandRoots(cfg, dir) {
+			for _, candidate := range []string{
+				filepath.Join(root, "vendor", "bin", "drush"),
+				filepath.Join(root, "..", "vendor", "bin", "drush"),
+			} {
+				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+					resolved = candidate
+					break
+				}
+			}
+			if resolved != "drush" {
+				break
+			}
 		}
 	}
-	// Fallback
-	cachedCmd = "drush"
-	return "drush"
+	cachedCmds[cacheKey] = resolved
+	return resolved
+}
+
+func commandCacheKey(cfg DrushConfig, dir string) string {
+	root := dir
+	if root == "" && cfg != nil && cfg.GetDrupalRoot() != nil {
+		root = *cfg.GetDrupalRoot()
+	}
+	if root == "" {
+		root = "."
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return root
+	}
+	return abs
+}
+
+func commandRoots(cfg DrushConfig, dir string) []string {
+	var roots []string
+	if dir != "" {
+		roots = append(roots, dir)
+	}
+	if cfg != nil && cfg.GetDrupalRoot() != nil && *cfg.GetDrupalRoot() != "" {
+		roots = append(roots, *cfg.GetDrupalRoot())
+	}
+	return roots
 }
 
 func ResetCmdCache() {
 	cmdMu.Lock()
 	defer cmdMu.Unlock()
-	cachedCmd = ""
+	cachedCmds = make(map[string]string)
 }
 
 func HealthCheck(cfg DrushConfig) bool {
@@ -93,6 +128,10 @@ func HealthCheck(cfg DrushConfig) bool {
 }
 
 func Run(drushBase string, args []string) DrushResult {
+	return RunContext(context.Background(), drushBase, args, "")
+}
+
+func RunContext(ctx context.Context, drushBase string, args []string, dir string) DrushResult {
 	allArgs := strings.Fields(drushBase)
 	if len(allArgs) == 0 {
 		return DrushResult{ExitCode: 1, Stderr: "no drush command"}
@@ -100,7 +139,10 @@ func Run(drushBase string, args []string) DrushResult {
 	allArgs = append(allArgs, args...)
 	start := time.Now()
 
-	cmd := exec.Command(allArgs[0], allArgs[1:]...)
+	cmd := exec.CommandContext(ctx, allArgs[0], allArgs[1:]...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -115,6 +157,13 @@ func Run(drushBase string, args []string) DrushResult {
 			exitCode = -1
 		}
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		exitCode = -1
+		if stderr.Len() > 0 {
+			stderr.WriteByte('\n')
+		}
+		stderr.WriteString(ctxErr.Error())
+	}
 
 	return DrushResult{
 		ExitCode: exitCode,
@@ -128,11 +177,15 @@ func Run(drushBase string, args []string) DrushResult {
 // It batches compatible "cc <type>" commands into one call (e.g. "cc render,plugin,css-js").
 // If any command is "cr", it runs "cr" once (covers everything).
 func RunCacheClears(cfg DrushConfig, commands []string) DrushResult {
+	return RunCacheClearsContext(context.Background(), cfg, commands, "")
+}
+
+func RunCacheClearsContext(ctx context.Context, cfg DrushConfig, commands []string, dir string) DrushResult {
 	if len(commands) == 0 {
 		return DrushResult{ExitCode: 0}
 	}
 
-	drushBase := GetCmd(cfg)
+	drushBase := getCmd(cfg, dir)
 	var hasCR bool
 	var ccTypes []string
 	for _, cmd := range commands {
@@ -157,10 +210,10 @@ func RunCacheClears(cfg DrushConfig, commands []string) DrushResult {
 	var result DrushResult
 	drushArgs := cfg.GetDrushArgs()
 	if hasCR {
-		result = Run(drushBase, append(drushArgs, "cr"))
+		result = RunContext(ctx, drushBase, append(drushArgs, "cr"), dir)
 	} else if len(ccTypes) > 0 {
 		ccArgs := append(drushArgs, "cc", strings.Join(ccTypes, ","))
-		result = Run(drushBase, ccArgs)
+		result = RunContext(ctx, drushBase, ccArgs, dir)
 	} else {
 		return DrushResult{ExitCode: 0}
 	}

@@ -1,9 +1,13 @@
 package drush
 
 import (
+	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type mockDrushConfig struct {
@@ -15,10 +19,10 @@ type mockDrushConfig struct {
 }
 
 func (m mockDrushConfig) GetDrushCmd() *string    { return m.cmd }
-func (m mockDrushConfig) GetDrushCommand() string  { return m.command }
-func (m mockDrushConfig) GetDrushArgs() []string   { return m.args }
-func (m mockDrushConfig) GetDrupalRoot() *string   { return m.root }
-func (m mockDrushConfig) GetNotify() bool           { return m.notify }
+func (m mockDrushConfig) GetDrushCommand() string { return m.command }
+func (m mockDrushConfig) GetDrushArgs() []string  { return m.args }
+func (m mockDrushConfig) GetDrupalRoot() *string  { return m.root }
+func (m mockDrushConfig) GetNotify() bool         { return m.notify }
 
 func TestGetCmd(t *testing.T) {
 	ResetCmdCache()
@@ -82,6 +86,98 @@ func TestRunWithBasicCommand(t *testing.T) {
 	}
 	if result.Duration <= 0 {
 		t.Error("expected positive duration")
+	}
+}
+
+func TestRunContextUsesWorkingDirectory(t *testing.T) {
+	t.Setenv("DRUPAL_WATCHER_DRUSH_HELPER", "1")
+	dir := t.TempDir()
+	result := RunContext(context.Background(), os.Args[0], []string{
+		"-test.run=^TestDrushHelperProcess$", "--", "cwd",
+	}, dir)
+	if result.ExitCode != 0 {
+		t.Fatalf("helper failed: exit %d: %s", result.ExitCode, result.Stderr)
+	}
+
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := filepath.EvalSymlinks(strings.TrimSpace(result.Stdout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("expected working directory %q, got %q", want, got)
+	}
+}
+
+func TestRunContextCancellation(t *testing.T) {
+	t.Setenv("DRUPAL_WATCHER_DRUSH_HELPER", "1")
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	result := RunContext(ctx, os.Args[0], []string{
+		"-test.run=^TestDrushHelperProcess$", "--", "sleep",
+	}, "")
+	if result.ExitCode != -1 {
+		t.Errorf("expected cancelled exit code -1, got %d", result.ExitCode)
+	}
+	if !strings.Contains(result.Stderr, context.DeadlineExceeded.Error()) {
+		t.Errorf("expected context error in stderr, got %q", result.Stderr)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("cancellation took too long: %s", elapsed)
+	}
+}
+
+func TestDrushHelperProcess(t *testing.T) {
+	if os.Getenv("DRUPAL_WATCHER_DRUSH_HELPER") != "1" {
+		return
+	}
+	separator := -1
+	for i, arg := range os.Args {
+		if arg == "--" {
+			separator = i
+			break
+		}
+	}
+	if separator >= 0 && separator+1 < len(os.Args) {
+		switch os.Args[separator+1] {
+		case "cwd":
+			wd, _ := os.Getwd()
+			_, _ = os.Stdout.WriteString(wd)
+		case "sleep":
+			time.Sleep(30 * time.Second)
+		}
+	}
+	os.Exit(0)
+}
+
+func TestGetCmdCacheIsPerRoot(t *testing.T) {
+	ResetCmdCache()
+	t.Cleanup(ResetCmdCache)
+	t.Setenv("PATH", t.TempDir())
+
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	pathA := filepath.Join(rootA, "vendor", "bin", "drush")
+	pathB := filepath.Join(rootB, "vendor", "bin", "drush")
+	for _, path := range []string{pathA, pathB} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("drush"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := GetCmd(mockDrushConfig{root: &rootA}); got != pathA {
+		t.Errorf("expected root A Drush %q, got %q", pathA, got)
+	}
+	if got := GetCmd(mockDrushConfig{root: &rootB}); got != pathB {
+		t.Errorf("expected root B Drush %q, got %q", pathB, got)
 	}
 }
 

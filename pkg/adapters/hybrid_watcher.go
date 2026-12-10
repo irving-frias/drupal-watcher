@@ -9,11 +9,11 @@ import (
 )
 
 type HybridWatcher struct {
-	fsnotify   *FSNotifyWatcher
-	poll       *PollingWatcher
-	dedupWin   time.Duration
-	dedup      *dedup
-	bufSize    int
+	fsnotify *FSNotifyWatcher
+	poll     *PollingWatcher
+	dedupWin time.Duration
+	dedup    *dedup
+	bufSize  int
 }
 
 func NewHybridWatcher(fsnotify *FSNotifyWatcher, poll *PollingWatcher, dedupWindow time.Duration, opts WatcherOptions) *HybridWatcher {
@@ -40,13 +40,13 @@ func (w *HybridWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-cha
 	fsEvents, fsErrs := w.fsnotify.Start(ctx)
 	pollEvents, pollErrs := w.poll.Start(ctx)
 
-	var wg sync.WaitGroup
-	wg.Add(2)
+	var eventWG sync.WaitGroup
+	eventWG.Add(2)
 
 	dedup := w.dedup
 
 	go func() {
-		defer wg.Done()
+		defer eventWG.Done()
 		for {
 			select {
 			case <-ctx.Done():
@@ -55,10 +55,9 @@ func (w *HybridWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-cha
 				if !ok {
 					return
 				}
-				if dedup.isDuplicate(evt.Path) {
+				if dedup.checkAndRecord(evt) {
 					continue
 				}
-				dedup.record(evt.Path)
 				select {
 				case outEvents <- evt:
 				case <-ctx.Done():
@@ -69,7 +68,7 @@ func (w *HybridWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-cha
 	}()
 
 	go func() {
-		defer wg.Done()
+		defer eventWG.Done()
 		for {
 			select {
 			case <-ctx.Done():
@@ -78,10 +77,9 @@ func (w *HybridWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-cha
 				if !ok {
 					return
 				}
-				if dedup.isDuplicate(evt.Path) {
+				if dedup.checkAndRecord(evt) {
 					continue
 				}
-				dedup.record(evt.Path)
 				select {
 				case outEvents <- evt:
 				case <-ctx.Done():
@@ -92,13 +90,18 @@ func (w *HybridWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-cha
 	}()
 
 	go func() {
-		wg.Wait()
+		eventWG.Wait()
 		close(outEvents)
-		close(outErrs)
 	}()
 
+	var errorWG sync.WaitGroup
+	errorWG.Add(1)
 	go func() {
+		defer errorWG.Done()
 		for {
+			if fsErrs == nil && pollErrs == nil {
+				return
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -124,6 +127,10 @@ func (w *HybridWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-cha
 				}
 			}
 		}
+	}()
+	go func() {
+		errorWG.Wait()
+		close(outErrs)
 	}()
 
 	return outEvents, outErrs
@@ -151,17 +158,23 @@ func (w *HybridWatcher) Close() error {
 	return w.poll.Close()
 }
 
+type dedupKey struct {
+	path string
+	op   core.Op
+}
+
 type dedup struct {
 	mu       sync.Mutex
 	window   time.Duration
-	seen     map[string]time.Time
+	seen     map[dedupKey]time.Time
 	stopCh   chan struct{}
+	stopOnce sync.Once
 }
 
 func newDedup(window time.Duration) *dedup {
 	d := &dedup{
 		window: window,
-		seen:   make(map[string]time.Time),
+		seen:   make(map[dedupKey]time.Time),
 		stopCh: make(chan struct{}),
 	}
 	go d.cleanupLoop()
@@ -189,21 +202,20 @@ func (d *dedup) cleanupLoop() {
 }
 
 func (d *dedup) stop() {
-	close(d.stopCh)
+	d.stopOnce.Do(func() { close(d.stopCh) })
 }
 
-func (d *dedup) isDuplicate(path string) bool {
+// checkAndRecord atomically deduplicates equivalent watcher events. The
+// operation is part of the key so a remove is not hidden by an earlier write.
+func (d *dedup) checkAndRecord(event core.FileEvent) bool {
+	key := dedupKey{path: event.Path, op: event.Op}
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	t, ok := d.seen[path]
-	if !ok || time.Since(t) > d.window {
-		return false
+	now := time.Now()
+	if previous, ok := d.seen[key]; ok && now.Sub(previous) <= d.window {
+		return true
 	}
-	return true
-}
-
-func (d *dedup) record(path string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.seen[path] = time.Now()
+	d.seen[key] = now
+	return false
 }

@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -15,6 +16,13 @@ func NewYamlLintChecker() *YamlLintChecker {
 }
 
 func (c *YamlLintChecker) Lint(filePath string) *core.LintResult {
+	return c.LintContext(context.Background(), filePath)
+}
+
+func (c *YamlLintChecker) LintContext(ctx context.Context, filePath string) *core.LintResult {
+	if err := ctx.Err(); err != nil {
+		return &core.LintResult{File: filePath, Error: err.Error()}
+	}
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return &core.LintResult{File: filePath, Error: fmt.Sprintf("read: %v", err)}

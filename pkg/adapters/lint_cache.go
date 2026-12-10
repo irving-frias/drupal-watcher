@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"context"
 	"crypto/sha1"
 	"fmt"
 	"os"
@@ -30,14 +31,20 @@ func NewCachingLintChecker(inner core.LintChecker) *CachingLintChecker {
 		inner: inner,
 		cache: make(map[string]*cacheEntry),
 	}
-	go c.cleanupLoop()
 	return c
 }
 
 func (c *CachingLintChecker) Lint(filePath string) *core.LintResult {
+	return c.LintContext(context.Background(), filePath)
+}
+
+func (c *CachingLintChecker) LintContext(ctx context.Context, filePath string) *core.LintResult {
+	if err := ctx.Err(); err != nil {
+		return &core.LintResult{File: filePath, Error: err.Error()}
+	}
 	checksum, err := fileChecksum(filePath)
 	if err != nil {
-		return c.inner.Lint(filePath)
+		return core.LintWithContext(ctx, c.inner, filePath)
 	}
 
 	key := fmt.Sprintf("%s:%s", filePath, checksum)
@@ -50,18 +57,22 @@ func (c *CachingLintChecker) Lint(filePath string) *core.LintResult {
 		return entry.result
 	}
 
-	result := c.inner.Lint(filePath)
+	result := core.LintWithContext(ctx, c.inner, filePath)
 
-	c.mu.Lock()
-	if len(c.cache) >= lintCacheMaxEntries {
-		c.evictLocked()
+	// Cancellation is specific to this run, not to the file contents. Never
+	// let it poison retries with the same checksum.
+	if ctx.Err() == nil {
+		c.mu.Lock()
+		if len(c.cache) >= lintCacheMaxEntries {
+			c.evictLocked()
+		}
+		c.cache[key] = &cacheEntry{
+			result:    result,
+			timestamp: time.Now(),
+			checksum:  checksum,
+		}
+		c.mu.Unlock()
 	}
-	c.cache[key] = &cacheEntry{
-		result:    result,
-		timestamp: time.Now(),
-		checksum:  checksum,
-	}
-	c.mu.Unlock()
 
 	return result
 }
@@ -73,21 +84,6 @@ func (c *CachingLintChecker) Invalidate(filePath string) {
 		if extractPath(k) == filePath {
 			delete(c.cache, k)
 		}
-	}
-}
-
-func (c *CachingLintChecker) cleanupLoop() {
-	ticker := time.NewTicker(lintCacheTTL)
-	defer ticker.Stop()
-	for range ticker.C {
-		c.mu.Lock()
-		now := time.Now()
-		for k, entry := range c.cache {
-			if now.Sub(entry.timestamp) > lintCacheTTL*2 {
-				delete(c.cache, k)
-			}
-		}
-		c.mu.Unlock()
 	}
 }
 

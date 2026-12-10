@@ -18,7 +18,7 @@ composer require --dev irving-frias/drupal-watcher
 vendor/bin/drupal-watcher help
 ```
 
-On first run, the shell launcher downloads the correct binary for your OS/architecture from GitHub Releases. No compilation needed.
+On first run, the PHP launcher downloads the correct binary for your OS/architecture from GitHub Releases. No compilation needed.
 
 > If `vendor/bin/drupal-watcher` doesn't exist (e.g. on Windows), use the full path: `vendor/irving-frias/drupal-watcher/bin/drupal-watcher`
 
@@ -33,7 +33,7 @@ cd /path/to/drupal/project
 vendor/bin/drupal-watcher start
 ```
 
-On first run, a `configs/config.yaml` is auto-created with defaults. Edit it to customize routes, patterns, and cache clear commands. You can also override any config value via environment variables (e.g. `DRUPAL_WATCHER_DEBOUNCE=150`).
+On first run, a `configs/config.yaml` is auto-created with defaults. Edit it to customize routes, patterns, and cache clear commands. Supported settings can also be overridden via environment variables (e.g. `DRUPAL_WATCHER_DEBOUNCE=150`).
 
 You can validate your configuration and environment with:
 
@@ -62,70 +62,32 @@ The TUI opens automatically. Events appear in real-time, and you can type comman
   └──────────────────────────────────────────────────────────────┘
 ```
 
-Use `--no-tui` to run the classic interactive CLI instead.
+The watcher opens the TUI for both `start` and `watch`.
 
 ## Commands
 
-| Command                    | Description                            |
-|----------------------------|----------------------------------------|
-| `start`                    | Start watching (opens TUI by default)  |
-| `validate`                 | Validate config, paths, drush, PHPCS   |
-| `tui`                      | Terminal UI (default for `start`)      |
-| `status`                   | Show running status and uptime         |
-| `list` / `config`          | Display current configuration          |
-| `add` <route> [pattern]    | Add route and/or pattern to watch      |
-| `remove` / `rm` <route>    | Remove route and/or pattern            |
-| `restart`                  | Restart the watcher                    |
-| `stop` / `reset`           | Stop the watcher and clear PID         |
-| `version`                  | Show version and Go runtime            |
-| `help`                     | Show usage information                 |
+| Command              | Description                              |
+|----------------------|------------------------------------------|
+| `start` / `watch`    | Start watching and open the TUI          |
+| `validate [root]`    | Validate config, paths, drush, and PHPCS |
+| `version`            | Show version and Go runtime              |
+| `help`               | Show usage information                   |
 
 ## Options
 
-| Flag                    | Description                                   |
-|-------------------------|-----------------------------------------------|
-| `--root <path>`         | Drupal root directory (default: cwd)          |
-| `--debounce <ms>`       | Debounce interval (default: 800ms)            |
-| `--no-dotfiles`         | Exclude dotfiles from watching                |
-| `--no-tui`              | Disable TUI, use interactive CLI mode         |
-| `--notify`              | Send desktop notification on cache clear      |
-| `--log-file <path>`     | Write logs to file                            |
-| `--config <path>`       | Custom config file path                       |
-| `--commands-per-pattern <json>` | Override per-pattern commands        |
-| `--site <names>`        | Only watch specified sites (comma-separated)  |
-| `--exclude-site <names>` | Watch all sites except specified              |
-| `--uri <uri>`           | Single-site mode with explicit URI            |
-| `--help` / `-h`         | Show help                                     |
-| `--version` / `-V`      | Show version and Go runtime                   |
+| Argument or flag       | Description                                      |
+|------------------------|--------------------------------------------------|
+| `[root]`               | Project root when passed as the first argument (default: current directory) |
+| `--help` / `-h`        | Show help                                        |
+| `--version` / `-V`     | Show version and Go runtime                      |
 
-### --notify
-
-Sends a native OS desktop notification each time a cache clear completes:
+Watcher behavior is configured in `configs/config.yaml` and through the supported environment variables below. To run against another project, pass its root directly:
 
 ```bash
-vendor/bin/drupal-watcher start --notify
+vendor/bin/drupal-watcher /var/www/html
 ```
 
-Uses the `beeep` Go library for cross-platform desktop notifications. No OS-specific configuration required — works on macOS (via `osascript`), Linux (via `notify-send` or D-Bus), and Windows (via Toast notifications).
-
-### --root
-
-Point the watcher at a different Drupal root:
-
-```bash
-vendor/bin/drupal-watcher start --root /var/www/html
-vendor/bin/drupal-watcher status --root /var/www/html
-```
-
-### --commands-per-pattern
-
-Override per-pattern drush commands without editing the config file:
-
-```bash
-vendor/bin/drupal-watcher start --commands-per-pattern '{"css":"cc css-js","js":"cc css-js"}'
-```
-
-Accepts a JSON object mapping file extensions to drush commands.
+Set `notify: true` in `configs/config.yaml` to send a native desktop notification after each successful cache clear. Notifications use the `beeep` Go library on macOS, Linux, and Windows.
 
 ## TUI Commands
 
@@ -133,15 +95,14 @@ While the TUI is running, type commands at the prompt:
 
 | Command                       | Description                               |
 |-------------------------------|-------------------------------------------|
-| `status`                      | Show stats, memory, and kernel watches    |
-| `stats`                       | Clear counts per site                     |
+| `status`                      | Show PID, change/clear counts, and uptime |
+| `stats`                       | Show cache clear counts per site          |
 | `filter <site>`               | Filter events by site name                |
 | `help`                        | Show available commands and keybinds      |
 | `star`                        | Open GitHub repo in browser               |
 | `dismiss`                     | Hide the star banner permanently          |
 | `powermode`                   | Toggle PowerMode visual effects           |
 | `logo`                        | Toggle Drupal logo side panel             |
-| `dashboard`                   | Toggle live dashboard panel               |
 | `stop` / `quit` / `exit`      | Stop the watcher                          |
 
 ### TUI keybinds
@@ -214,7 +175,7 @@ Toggle PowerMode on/off at any time with `F4` or the `powermode` command.
 
 ## Drupal Logo — Side Panel
 
-An animated ASCII Drupal drop logo rotates in a side panel on the right of the events viewport. The logo cycles through6 frames at 1 frame per second (6-second full rotation).
+An animated ASCII Drupal drop logo rotates in a side panel on the right of the events viewport. The logo cycles through 6 frames at 1 frame per second (6-second full rotation).
 
 The side panel appears when `showLogo` is enabled (default: `true`). On narrow terminals (< 60 cols), the logo auto-hides to preserve readability.
 
@@ -223,21 +184,6 @@ logo    # toggle the side panel on/off
 ```
 
 The preference is persisted to `configs/config.yaml` and survives restarts. Override with `DRUPAL_WATCHER_SHOW_LOGO=false`.
-
-## Interactive CLI Commands
-
-When running with `--no-tui`, type commands at the prompt:
-
-| Command                | Description                            |
-|------------------------|----------------------------------------|
-| `status`               | Show stats, memory, and kernel watches |
-| `list` / `config`      | Show current configuration             |
-| `stats`                | Show runtime statistics and memory     |
-| `add <route>`          | Add a route and restart watcher        |
-| `remove <route>`       | Remove a route and restart watcher     |
-| `reload`               | Reload config from file                |
-| `help`                 | Show available commands                |
-| `stop` / `quit` / `exit` | Stop the watcher                     |
 
 ## Configuration
 
@@ -248,7 +194,14 @@ routes:
   - docroot/modules/custom
   - docroot/themes/custom
 patterns:
-  - .php; .module; .inc; .yml; .html.twig; .twig; .css; .js
+  - .php
+  - .module
+  - .inc
+  - .yml
+  - .html.twig
+  - .twig
+  - .css
+  - .js
 debounce: 800
 commandsPerPattern:
   .html.twig: cc render
@@ -276,31 +229,38 @@ pollInterval: 2000
 eventBufferSize: 500
 ```
 
-Any value can be overridden via environment variables with the `DRUPAL_WATCHER_` prefix:
+The following settings can be overridden via environment variables with the `DRUPAL_WATCHER_` prefix:
 
 | Env var | Config key | Example |
 |---|---|---|
 | `DRUPAL_WATCHER_DEBOUNCE` | `debounce` | `DRUPAL_WATCHER_DEBOUNCE=500` |
-| `DRUPAL_WATCHER_DRUSH_COMMAND` | `drushCommand` | `DRUPAL_WATCHER_DRUSH_COMMAND=cc all` |
+| `DRUPAL_WATCHER_DRUSH_CMD` | `drushCmd` | `DRUPAL_WATCHER_DRUSH_CMD=vendor/bin/drush` |
+| `DRUPAL_WATCHER_DRUSH_COMMAND` | `drushCommand` | `DRUPAL_WATCHER_DRUSH_COMMAND=cr` |
+| `DRUPAL_WATCHER_DRUPAL_ROOT` | `drupalRoot` | `DRUPAL_WATCHER_DRUPAL_ROOT=web` |
+| `DRUPAL_WATCHER_NOTIFY` | `notify` | `DRUPAL_WATCHER_NOTIFY=true` |
+| `DRUPAL_WATCHER_PHP_CS_STANDARD` | `phpCsStandard` | `DRUPAL_WATCHER_PHP_CS_STANDARD=Drupal` |
 | `DRUPAL_WATCHER_SKIP_LINT` | `skipLint` | `DRUPAL_WATCHER_SKIP_LINT=true` |
 | `DRUPAL_WATCHER_WATCH_MODE` | `watchMode` | `DRUPAL_WATCHER_WATCH_MODE=poll` |
-| `DRUPAL_WATCHER_SHOW_LOGO` | `showLogo` | `DRUPAL_WATCHER_SHOW_LOGO=false` |
 | `DRUPAL_WATCHER_POLL_INTERVAL` | `pollInterval` | `DRUPAL_WATCHER_POLL_INTERVAL=1000` |
+| `DRUPAL_WATCHER_EVENT_BUFFER_SIZE` | `eventBufferSize` | `DRUPAL_WATCHER_EVENT_BUFFER_SIZE=1000` |
+| `DRUPAL_WATCHER_SHOW_LOGO` | `showLogo` | `DRUPAL_WATCHER_SHOW_LOGO=false` |
 
 | Field                 | Description                                                  |
 |-----------------------|--------------------------------------------------------------|
-| `routes`              | Directories to watch (relative to Drupal root)               |
+| `routes`              | Directories to watch (relative to the project root)          |
 | `patterns`            | File extensions to trigger cache clears on                   |
 | `debounce`            | Milliseconds to wait before running drush after a change     |
-| `drushCmd`            | Custom path to the drush binary (auto-detected if omitted)   |
+| `drushCmd`            | Custom path to the drush binary (auto-detected per project if omitted) |
 | `drushCommand`        | Default drush command (default: `cr`)                        |
 | `drushArgs`           | Extra arguments to pass to drush                             |
 | `commandsPerPattern`  | Maps file extensions to specific drush commands              |
 | `excludePatterns`     | Path substrings to exclude from watching                     |
-| `Sites`               | Site names to watch in multi-site setups (resolved via `drush/sites.yml`) |
+| `sites`               | Site names to watch in multi-site setups (resolved via Drush site aliases) |
+| `notify`              | Send a desktop notification after a successful cache clear   |
 | `skipLint`            | Disable lint checking before cache clear                     |
 | `lintCommands`        | Per-extension lint commands (default: `php -l` for PHP, Go yaml parser for YAML). Only checks files inside `routes`. |
-| `phpCsStandard`       | PHPCS standard for PHP linting, e.g. `"auto"`, `"Drupal"`, `"DrupalStrict"`. When set, replaces `php -l` with `phpcs` using Drupal coding standards. `"auto"` detects Drupal 11 → `DrupalStrict`, else `Drupal`. Empty string (default) keeps `php -l`. |
+| `phpCsStandard`       | PHPCS standard for PHP linting, e.g. `"auto"`, `"Drupal"`, `"DrupalStrict"`, or a project ruleset path. When set, PHP files are checked with `php -l` followed by `phpcs`. `"auto"` prefers `phpcs.xml`, `phpcs.xml.dist`, `.phpcs.xml`, or `.phpcs.xml.dist`, then selects `Drupal` if installed. Empty string (default) keeps `php -l` only. |
+| `eventBufferSize`     | Buffered engine events waiting for the TUI (default: 500). A full buffer applies backpressure instead of silently dropping events. |
 | `watchMode`           | File watching mode: `auto`, `fsnotify`, `poll`, `hybrid`     |
 | `pollInterval`        | Polling interval in ms (default 2000, only used in poll/hybrid modes) |
 | `showLogo`            | Show animated Drupal logo in side panel (default: `true`). Toggle with `logo` command. |
@@ -311,7 +271,7 @@ Any value can be overridden via environment variables with the `DRUPAL_WATCHER_`
 
 | Mode | Description |
 |---|---|
-| `auto` (default) | Tries fsnotify first; falls back to polling if OS limits are hit |
+| `auto` (default) | Uses fsnotify, or polling if the native watcher cannot be created |
 | `fsnotify` | Native file system events only (lowest latency) |
 | `poll` | Periodic file tree scan at `pollInterval` (works around OS limits) |
 | `hybrid` | Runs both fsnotify and polling simultaneously; events are deduplicated within a 1s window. Provides the reliability of polling with the low latency of fsnotify. |
@@ -321,11 +281,11 @@ Config via `watchMode` in `configs/config.yaml` (or legacy `watcher.config.json`
 ## How it works
 
 1. `drupal-watcher start` loads config, detects the Drupal docroot, and writes a PID file
-2. Uses `fsnotify` to watch all subdirectories under the configured routes (falls back to polling if fsnotify fails, or use hybrid mode for both)
+2. Uses `fsnotify` to watch all subdirectories under the configured routes (falls back to polling if the native watcher cannot be created, or use hybrid mode for both)
 3. When files change, debounces (default 800ms) collecting all changes into a batch. File changes appear instantly in the TUI event log — only the cache clear waits for the debounce window.
 4. **PHP and YAML files are linted** before running drush (`php -l` or `phpcs` for PHP, Go yaml parser for YAML). Lint results are cached with a SHA-1 content hash and 5-minute TTL — unchanged files are not re-checked. Only files inside watched `routes` are checked. If linting fails, the cache clear is skipped and the error (with file path) is displayed in the TUI.
 
-   When `phpCsStandard` is set in the config, PHP files are checked with `phpcs` using Drupal coding standards (auto-detects `DrupalStrict` for Drupal 11, `Drupal` for Drupal 10). Requires `drupal/coder` and `squizlabs/php_codesniffer` installed via Composer.
+   When `phpCsStandard` is set in the config, PHP files are checked with `php -l` followed by `phpcs`. The `auto` setting uses the project's PHPCS ruleset when present and otherwise selects the installed `Drupal` standard. Requires `drupal/coder` and `squizlabs/php_codesniffer` installed via Composer.
 5. Compatible cache clear commands are merged into a single `drush` call (e.g. `drush cc render,plugin,css-js`)
 6. If any change requires a full rebuild (`cr`), it applies a **lazy rebuild** — a separate 2-second debounce timer accumulates all changes and executes a single `drush cr` at the end of the burst, avoiding redundant full rebuilds
 7. Drush output is displayed in the TUI or printed to the terminal
@@ -339,7 +299,7 @@ The watcher applies several optimizations to minimize overhead:
 
 | Optimization | Description |
 |---|---|
-| **Binary caching** | Resolved `drush` path cached after first lookup, avoids repeated `$PATH` scans |
+| **Binary caching** | Resolved `drush` paths cached per project working directory, avoiding repeated lookups without sharing one project's binary with another |
 | **Batch cache clears** | Multiple `cc <type>` commands merged into a single `drush cc type1,type2,...` call |
 | **`cr` overrides** | If any change requires `drush cr`, a 2-second lazy rebuild timer accumulates all changes first |
 | **Lint cache** | SHA-1 content hash avoids re-linting unchanged files (5-minute TTL, max 1000 entries) |
@@ -350,7 +310,7 @@ On large debounce windows, rapid changes to different file types share a single 
 
 ### Drupal root detection
 
-The watcher scans for `docroot/`, `web/`, `public/`, or `html/` directories containing `core/`, `modules/`, `themes/`, or `index.php`. The detected root is stored in the config file.
+The watcher scans for `docroot/`, `web/`, `public/`, or `html/` directories containing `core/`, `modules/`, `themes/`, or `index.php`. The detected root is used to build the default watched routes.
 
 ### Cache clear per pattern
 
@@ -435,26 +395,17 @@ The watcher does **not** guess URIs from directory names — a site alias can di
 
 If multi-site is detected and neither `drush/sites.yml` nor `drush/sites/*.site.yml` exists, the watcher exits with an error and instructions.
 
-### Filtering sites
+### Selecting sites
 
-| Flag | Example | Description |
-|---|---|---|
-| `--site` | `--site=site1,site2` | Whitelist — only watch these sites |
-| `--exclude-site` | `--exclude-site=site3` | Blacklist — watch all except these |
-| `--uri` | `--uri=https://site1.local` | Override single-site mode with a specific URI (skips detection) |
+Set `sites` in `configs/config.yaml` to limit execution to specific sites:
 
-### Config persistence
-
-The `Sites` field in `watcher.config.json` persists the site list from a previous run:
-
-```json
-{
-  "routes": ["docroot/modules/custom"],
-  "Sites": ["site1", "site2"]
-}
+```yaml
+sites:
+  - site1
+  - site2
 ```
 
-When `Sites` is present in the config file, it's auto-resolved against `drush/sites.yml` on startup. This is useful when you always work with the same subset of sites.
+The names are resolved against the configured Drush site aliases on startup. Each selected site receives its own `--uri` argument. Site events can be filtered in the TUI with `filter <site>`; use `filter` without a name to clear the filter.
 
 ### TUI display
 
@@ -480,16 +431,13 @@ cmd/
 internal/
   app/
     app.go               → DI setup (Setup/Shutdown via samber/do/v2)
-    common/types.go      → Typed string wrappers (WorkDir, DrupalRoot)
+    types.go             → Typed string wrappers (WorkDir, DrupalRoot)
     eventbus/
-      bus.go             → Pub/sub event bus (async, topic-based)
+      bus.go             → Pub/sub event bus (synchronous, ordered, with consumer backpressure)
     modules/
-      config/            → Config module (loads configs/config.yaml, stores in container)
-      watcher/           → Watcher module (creates FSNotifyWatcher from config)
-      executor/          → Executor module (creates DrushExecutor from config)
+      register.go        → Config, watcher, and executor service registration
       orchestrator/      → Orchestrator module (engine with EventBus, starts in goroutine)
-      ui/                → UI module (runs Bubble Tea TUI, blocks until quit)
-        providers/tui/   → TUI bridge (EventBus → EngineEvent channel)
+      ui/                → UI module (EventBus bridge and Bubble Tea TUI lifecycle)
 
   config/                → Config management (YAML + env vars), Drupal root detection, PID files
   health/                → Liveness check (timestamp file every 30s)
@@ -554,10 +502,10 @@ The orchestrator (`internal/app/modules/orchestrator/engine.go`) runs the centra
 1. Watcher emits raw `FileEvent` on a channel (via fsnotify, polling, or hybrid)
 2. All `EventFilter` implementations decide if the event should be processed
 3. Debounce timer groups rapid changes into a single batch
-4. **Lint check**: each changed file is checked by its `LintChecker` (`.php` → `php -l`, `.yml` → Go yaml parser). If any file fails, the batch is skipped and an `error` EventBus event is published.
+4. **Lint check**: changed files are checked by their `LintChecker` with at most four concurrent checks (`.php` → `php -l`, `.yml` → Go YAML parser). If a file fails, the cache clear is skipped, an `error` event is published, and the file remains pending for the next batch.
 5. Matching file extensions are resolved to drush commands via `CommandsPerPattern`
-6. `CommandExecutor` runs the resolved commands
-7. `EngineEvent` is published to the EventBus on `file.change` and `cache.clear` topics
+6. `CommandExecutor` runs the resolved commands with the active context and working directory; executions are serialized to avoid overlapping Drush runs.
+7. `EngineEvent` is published synchronously to the EventBus on `file.change` and `cache.clear` topics. The TUI consumes a buffered stream; a full buffer slows publishers rather than discarding events.
 
 ---
 

@@ -2,9 +2,9 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"time"
 
@@ -19,10 +19,10 @@ type WatcherOptions struct {
 }
 
 type FSNotifyWatcher struct {
-	watcher   *fsnotify.Watcher
-	routes    []string
-	skipDirs  []string
-	bufSize   int
+	watcher  *fsnotify.Watcher
+	routes   []string
+	skipDirs []string
+	bufSize  int
 }
 
 func NewFSNotifyWatcherWithOpts(routes, skipDirs []string, opts WatcherOptions) (*FSNotifyWatcher, error) {
@@ -48,10 +48,14 @@ func (f *FSNotifyWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-c
 	errCh := make(chan error, 1)
 
 	watchDirs := gatherDirs(f.routes, f.skipDirs)
+	var setupErr error
 	for _, dir := range watchDirs {
 		if err := f.watcher.Add(dir); err != nil {
-			errCh <- err
+			setupErr = errors.Join(setupErr, err)
 		}
+	}
+	if setupErr != nil {
+		errCh <- setupErr
 	}
 
 	go func() {
@@ -65,15 +69,24 @@ func (f *FSNotifyWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-c
 				if !ok {
 					return
 				}
-				if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Chmod) == 0 {
+				if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename|fsnotify.Chmod) == 0 {
 					continue
 				}
 
-				if event.Op&fsnotify.Create != 0 && runtime.GOOS == "linux" {
+				var discovered []core.FileEvent
+				if event.Op&fsnotify.Create != 0 {
 					if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
 						base := filepath.Base(event.Name)
 						if !isSkippedDir(base, f.skipDirs) {
-							f.Add(event.Name)
+							var err error
+							discovered, err = f.addRecursive(event.Name)
+							if err != nil {
+								select {
+								case errCh <- err:
+								case <-ctx.Done():
+									return
+								}
+							}
 						}
 					}
 				}
@@ -90,6 +103,13 @@ func (f *FSNotifyWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-c
 				case eventCh <- fe:
 				case <-ctx.Done():
 					return
+				}
+				for _, created := range discovered {
+					select {
+					case eventCh <- created:
+					case <-ctx.Done():
+						return
+					}
 				}
 			case err, ok := <-f.watcher.Errors:
 				if !ok {
@@ -108,11 +128,18 @@ func (f *FSNotifyWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-c
 }
 
 func (f *FSNotifyWatcher) Add(path string) error {
-	if runtime.GOOS != "linux" {
-		return f.watcher.Add(path)
-	}
-	return filepath.WalkDir(path, func(walkPath string, d os.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
+	_, err := f.addRecursive(path)
+	return err
+}
+
+func (f *FSNotifyWatcher) addRecursive(path string) ([]core.FileEvent, error) {
+	var discovered []core.FileEvent
+	err := filepath.WalkDir(path, func(walkPath string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if !d.IsDir() {
+			discovered = append(discovered, core.FileEvent{Path: walkPath, Op: core.Create})
 			return nil
 		}
 		if isSkippedDir(d.Name(), f.skipDirs) {
@@ -120,6 +147,7 @@ func (f *FSNotifyWatcher) Add(path string) error {
 		}
 		return f.watcher.Add(walkPath)
 	})
+	return discovered, err
 }
 
 func (f *FSNotifyWatcher) Remove(path string) error {
@@ -163,16 +191,11 @@ var dirsSkippedByDefault = []string{
 }
 
 func gatherDirs(routes []string, skipDirs []string) []string {
-	recursive := runtime.GOOS == "darwin"
 	dirSet := make(map[string]bool, len(routes))
 
 	for _, route := range routes {
 		abs, err := filepath.Abs(route)
 		if err != nil {
-			continue
-		}
-		if recursive {
-			dirSet[abs] = true
 			continue
 		}
 		filepath.WalkDir(abs, func(path string, d os.DirEntry, err error) error {

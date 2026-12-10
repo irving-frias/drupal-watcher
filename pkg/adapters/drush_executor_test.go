@@ -19,10 +19,10 @@ type testDrushConfig struct {
 }
 
 func (c testDrushConfig) GetDrushCmd() *string    { return c.cmd }
-func (c testDrushConfig) GetDrushCommand() string  { return c.command }
-func (c testDrushConfig) GetDrushArgs() []string   { return c.args }
-func (c testDrushConfig) GetDrupalRoot() *string   { return c.root }
-func (c testDrushConfig) GetNotify() bool          { return c.notify }
+func (c testDrushConfig) GetDrushCommand() string { return c.command }
+func (c testDrushConfig) GetDrushArgs() []string  { return c.args }
+func (c testDrushConfig) GetDrupalRoot() *string  { return c.root }
+func (c testDrushConfig) GetNotify() bool         { return c.notify }
 
 func TestDrushExecutor_Execute(t *testing.T) {
 	cmd := "echo"
@@ -98,10 +98,14 @@ func TestSiteAwareDrushExecutor_PassesURI(t *testing.T) {
 
 	_ = exec.Execute(context.Background(), []string{"cr"}, ".")
 
-	// We can't easily verify the URI was passed through echo,
-	// but we verify the executor doesn't panic and returns success
 	result := exec.Execute(context.Background(), []string{"cr"}, ".")
 	if result.ExitCode != 0 {
-		t.Errorf("expected exit 0, got %d", result.ExitCode)
+		t.Fatalf("expected exit 0, got %d: %s", result.ExitCode, result.Stderr)
+	}
+	if !strings.Contains(result.Stdout, "--uri=http://admin.example.com") {
+		t.Errorf("expected site URI in Drush arguments, got %q", result.Stdout)
+	}
+	if !strings.Contains(result.Stdout, "--quiet cr") {
+		t.Errorf("expected configured arguments and cache rebuild, got %q", result.Stdout)
 	}
 }

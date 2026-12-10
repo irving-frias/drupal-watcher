@@ -20,58 +20,76 @@ import (
 func nowMs() int64 { return time.Now().UnixMilli() }
 
 type Config struct {
-	Routes              []string          `json:"routes" mapstructure:"routes"`
-	Patterns            []string          `json:"patterns" mapstructure:"patterns"`
-	ExcludePatterns     []string          `json:"excludePatterns" mapstructure:"excludePatterns"`
-	Debounce            int               `json:"debounce" mapstructure:"debounce"`
-	DrushCmd            *string           `json:"drushCmd" mapstructure:"drushCmd"`
-	DrushCommand        string            `json:"drushCommand" mapstructure:"drushCommand"`
-	DrushArgs           []string          `json:"drushArgs" mapstructure:"drushArgs"`
-	PostClearCommands   []string          `json:"postClearCommands" mapstructure:"postClearCommands"`
-	CommandsPerPattern  map[string]string `json:"commandsPerPattern" mapstructure:"commandsPerPattern"`
-	DrupalRoot          *string           `json:"drupalRoot" mapstructure:"drupalRoot"`
-	Notify              bool              `json:"-" mapstructure:"notify"`
-	Sites               []string          `json:"sites,omitempty" mapstructure:"sites"`
-	SkipLint            bool              `json:"skipLint,omitempty" mapstructure:"skipLint"`
-	LintCommands        map[string]string `json:"lintCommands,omitempty" mapstructure:"lintCommands"`
-	PhpCsStandard       string            `json:"phpCsStandard,omitempty" mapstructure:"phpCsStandard"`
-	WatchMode           string            `json:"watchMode,omitempty" mapstructure:"watchMode"`
-	PollInterval        int               `json:"pollInterval,omitempty" mapstructure:"pollInterval"`
-	EventBufferSize     int               `json:"eventBufferSize,omitempty" mapstructure:"eventBufferSize"`
-	ShowLogo            bool              `json:"showLogo,omitempty" mapstructure:"showLogo"`
-	resolvedSites       []core.SiteInfo
+	Routes             []string          `json:"routes" mapstructure:"routes"`
+	Patterns           []string          `json:"patterns" mapstructure:"patterns"`
+	ExcludePatterns    []string          `json:"excludePatterns" mapstructure:"excludePatterns"`
+	Debounce           int               `json:"debounce" mapstructure:"debounce"`
+	DrushCmd           *string           `json:"drushCmd" mapstructure:"drushCmd"`
+	DrushCommand       string            `json:"drushCommand" mapstructure:"drushCommand"`
+	DrushArgs          []string          `json:"drushArgs" mapstructure:"drushArgs"`
+	PostClearCommands  []string          `json:"postClearCommands" mapstructure:"postClearCommands"`
+	CommandsPerPattern map[string]string `json:"commandsPerPattern" mapstructure:"commandsPerPattern"`
+	DrupalRoot         *string           `json:"drupalRoot" mapstructure:"drupalRoot"`
+	Notify             bool              `json:"-" mapstructure:"notify"`
+	Sites              []string          `json:"sites,omitempty" mapstructure:"sites"`
+	SkipLint           bool              `json:"skipLint,omitempty" mapstructure:"skipLint"`
+	LintCommands       map[string]string `json:"lintCommands,omitempty" mapstructure:"lintCommands"`
+	PhpCsStandard      string            `json:"phpCsStandard,omitempty" mapstructure:"phpCsStandard"`
+	WatchMode          string            `json:"watchMode,omitempty" mapstructure:"watchMode"`
+	PollInterval       int               `json:"pollInterval,omitempty" mapstructure:"pollInterval"`
+	EventBufferSize    int               `json:"eventBufferSize,omitempty" mapstructure:"eventBufferSize"`
+	ShowLogo           bool              `json:"showLogo,omitempty" mapstructure:"showLogo"`
+	resolvedSites      []core.SiteInfo
 }
 
-func (c Config) GetDrushCmd() *string                    { return c.DrushCmd }
-func (c Config) GetDrushCommand() string                 { return c.DrushCommand }
-func (c Config) GetDrushArgs() []string                  { return c.DrushArgs }
-func (c Config) GetDrupalRoot() *string                  { return c.DrupalRoot }
-func (c Config) GetRoutes() []string                     { return c.Routes }
-func (c Config) GetPatterns() []string                   { return c.Patterns }
-func (c Config) GetExcludePatterns() []string            { return c.ExcludePatterns }
-func (c Config) GetDebounce() int                        { return c.Debounce }
+func (c Config) GetDrushCmd() *string                     { return c.DrushCmd }
+func (c Config) GetDrushCommand() string                  { return c.DrushCommand }
+func (c Config) GetDrushArgs() []string                   { return c.DrushArgs }
+func (c Config) GetDrupalRoot() *string                   { return c.DrupalRoot }
+func (c Config) GetRoutes() []string                      { return c.Routes }
+func (c Config) GetPatterns() []string                    { return c.Patterns }
+func (c Config) GetExcludePatterns() []string             { return c.ExcludePatterns }
+func (c Config) GetDebounce() int                         { return c.Debounce }
 func (c Config) GetCommandsPerPattern() map[string]string { return c.CommandsPerPattern }
 func (c Config) GetNotify() bool                          { return c.Notify }
-func (c Config) GetPostClearCommands() []string          { return c.PostClearCommands }
-func (c Config) GetResolvedSites() []core.SiteInfo       { return c.resolvedSites }
-func (c Config) GetSkipLint() bool                       { return c.SkipLint }
-func (c Config) GetLintCommands() map[string]string      { return c.LintCommands }
-func (c Config) GetWatchMode() string                    { return c.WatchMode }
-func (c Config) GetPollInterval() int                    { return c.PollInterval }
-func (c Config) GetEventBufferSize() int                 { return c.EventBufferSize }
-func (c Config) GetPhpCsStandard() string                { return c.PhpCsStandard }
-func (c Config) GetShowLogo() bool                       { return c.ShowLogo }
+func (c Config) GetPostClearCommands() []string           { return c.PostClearCommands }
+func (c Config) GetResolvedSites() []core.SiteInfo        { return c.resolvedSites }
+func (c Config) GetSkipLint() bool                        { return c.SkipLint }
+func (c Config) GetLintCommands() map[string]string       { return c.LintCommands }
+func (c Config) GetWatchMode() string                     { return c.WatchMode }
+func (c Config) GetPollInterval() int                     { return c.PollInterval }
+func (c Config) GetEventBufferSize() int                  { return c.EventBufferSize }
+func (c Config) GetPhpCsStandard() string                 { return c.PhpCsStandard }
+func (c Config) GetShowLogo() bool                        { return c.ShowLogo }
 
 func (c *Config) SetResolvedSites(sites []core.SiteInfo) { c.resolvedSites = sites }
 
 type Manager struct {
-	cache           map[string]*cacheEntry
+	cache            map[string]*cacheEntry
 	customConfigPath string
 }
 
 type cacheEntry struct {
 	Root   *string `json:"root,omitempty"`
 	Config *Config `json:"config,omitempty"`
+}
+
+func (m *Manager) setCachedRoot(root string, drupalRoot *string) {
+	entry := m.cache[root]
+	if entry == nil {
+		entry = &cacheEntry{}
+		m.cache[root] = entry
+	}
+	entry.Root = drupalRoot
+}
+
+func (m *Manager) setCachedConfig(root string, cfg *Config) {
+	entry := m.cache[root]
+	if entry == nil {
+		entry = &cacheEntry{}
+		m.cache[root] = entry
+	}
+	entry.Config = cfg
 }
 
 func NewManager() *Manager {
@@ -149,7 +167,7 @@ func (m *Manager) DetectDrupalRoot(root string) *string {
 		dirExists(filepath.Join(r, "modules")) ||
 		dirExists(filepath.Join(r, "themes")) ||
 		fileExists(filepath.Join(r, "index.php")) {
-		m.cache[r] = &cacheEntry{Root: &r}
+		m.setCachedRoot(r, &r)
 		return &r
 	}
 
@@ -163,12 +181,12 @@ func (m *Manager) DetectDrupalRoot(root string) *string {
 			dirExists(filepath.Join(fullPath, "modules")) ||
 			dirExists(filepath.Join(fullPath, "themes")) ||
 			fileExists(filepath.Join(fullPath, "index.php")) {
-			m.cache[r] = &cacheEntry{Root: &dir}
+			m.setCachedRoot(r, &dir)
 			return &dir
 		}
 	}
 
-	m.cache[r] = &cacheEntry{Root: nil}
+	m.setCachedRoot(r, nil)
 	return nil
 }
 
@@ -188,12 +206,12 @@ func (m *Manager) GetDefaultConfig(root string) Config {
 		drupalRoot = *d
 	}
 	return Config{
-		Routes:          []string{drupalRoot + "/modules/custom", drupalRoot + "/themes/custom"},
-		Patterns:        utils.DefaultPatterns,
-		Debounce:        800,
-		DrushCmd:        nil,
-		DrushCommand:    "cr",
-		DrushArgs:       []string{"--quiet", "--no-ansi"},
+		Routes:       []string{drupalRoot + "/modules/custom", drupalRoot + "/themes/custom"},
+		Patterns:     utils.DefaultPatterns,
+		Debounce:     800,
+		DrushCmd:     nil,
+		DrushCommand: "cr",
+		DrushArgs:    []string{"--quiet", "--no-ansi"},
 		CommandsPerPattern: map[string]string{
 			".html.twig":       "cc render",
 			".twig":            "cc render",
@@ -234,16 +252,17 @@ func bindEnv(v *viper.Viper) {
 		"watchMode":       "DRUPAL_WATCHER_WATCH_MODE",
 		"pollInterval":    "DRUPAL_WATCHER_POLL_INTERVAL",
 		"eventBufferSize": "DRUPAL_WATCHER_EVENT_BUFFER_SIZE",
-		"showLogo":         "DRUPAL_WATCHER_SHOW_LOGO",
+		"showLogo":        "DRUPAL_WATCHER_SHOW_LOGO",
 	}
 	for key, env := range envKeys {
 		v.BindEnv(key, env)
 	}
 }
 
-func (m *Manager) loadViper(root string) (Config, bool) {
+func (m *Manager) loadViper(root string) (Config, bool, error) {
 	r := getRoot(root)
-	v := viper.New()
+	// Drupal file extensions contain dots; do not treat them as nested keys.
+	v := viper.NewWithOptions(viper.KeyDelimiter("::"))
 	v.SetConfigName("config")
 	v.SetConfigType("yaml")
 	v.AddConfigPath(filepath.Join(r, "configs"))
@@ -254,17 +273,17 @@ func (m *Manager) loadViper(root string) (Config, bool) {
 
 	if err := v.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
-			return Config{}, false
+			return Config{}, false, nil
 		}
-		return Config{}, false
+		return Config{}, false, fmt.Errorf("read YAML config: %w", err)
 	}
 
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
-		return Config{}, false
+		return Config{}, false, fmt.Errorf("decode YAML config: %w", err)
 	}
 
-	return cfg, true
+	return cfg, true, nil
 }
 
 func (m *Manager) LoadConfig(root string) (Config, error) {
@@ -274,9 +293,11 @@ func (m *Manager) LoadConfig(root string) (Config, error) {
 	}
 
 	// Try YAML + Viper first
-	if cfg, ok := m.loadViper(r); ok {
+	if cfg, ok, err := m.loadViper(r); err != nil {
+		return Config{}, err
+	} else if ok {
 		cfg = m.ValidateConfig(cfg, r)
-		m.cache[r] = &cacheEntry{Config: &cfg}
+		m.setCachedConfig(r, &cfg)
 		return cfg, nil
 	}
 
@@ -289,7 +310,7 @@ func (m *Manager) LoadConfig(root string) (Config, error) {
 			return def, fmt.Errorf("failed to create config: %w", err)
 		}
 		pterm.Info.Printfln("Created %s with defaults.", utils.Cyan("configs/config.yaml"))
-		m.cache[r] = &cacheEntry{Config: &def}
+		m.setCachedConfig(r, &def)
 		return def, nil
 	}
 
@@ -297,7 +318,7 @@ func (m *Manager) LoadConfig(root string) (Config, error) {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		pterm.Error.Printfln("Failed to read %s. Using defaults.", utils.Cyan("watcher.config.json"))
 		def := m.GetDefaultConfig(r)
-		m.cache[r] = &cacheEntry{Config: &def}
+		m.setCachedConfig(r, &def)
 		return def, nil
 	}
 
@@ -327,7 +348,7 @@ func (m *Manager) LoadConfig(root string) (Config, error) {
 		m.SaveConfig(cfg, r)
 	}
 
-	m.cache[r] = &cacheEntry{Config: &cfg}
+	m.setCachedConfig(r, &cfg)
 	return cfg, nil
 }
 
@@ -437,7 +458,7 @@ func (m *Manager) SaveConfig(cfg Config, root string) error {
 	if err := os.WriteFile(m.configPath(r), b, 0644); err != nil {
 		return err
 	}
-	m.cache[r] = &cacheEntry{}
+	m.setCachedConfig(r, nil)
 	return nil
 }
 
@@ -563,5 +584,3 @@ func RemoveStarttime(root string) error {
 	}
 	return nil
 }
-
-

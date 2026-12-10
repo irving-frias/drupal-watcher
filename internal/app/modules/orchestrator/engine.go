@@ -17,34 +17,35 @@ import (
 )
 
 type Engine struct {
-	Watcher            core.Watcher
-	Executor           core.CommandExecutor
+	Watcher             core.Watcher
+	Executor            core.CommandExecutor
 	SiteExecutorFactory func(site core.SiteInfo) core.CommandExecutor
-	Filters            []core.EventFilter
+	Filters             []core.EventFilter
 	LintCheckers        map[string]core.LintChecker
 	SkipLint            bool
 	EventBus            *eventbus.EventBus
-	Logger             *slog.Logger
-	Debounce           int
-	LazyRebuildMs      int
-	Patterns           []string
-	ExcludePatterns    []string
-	CommandsPerPattern map[string]string
-	ResolvedSites      []core.SiteInfo
-	DrupalRoot         string
-	Routes             []string
+	Logger              *slog.Logger
+	Debounce            int
+	LazyRebuildMs       int
+	Patterns            []string
+	ExcludePatterns     []string
+	CommandsPerPattern  map[string]string
+	ResolvedSites       []core.SiteInfo
+	DrupalRoot          string
+	Routes              []string
 
-	pending atomic.Bool
+	pending  atomic.Bool
+	stopping atomic.Bool
 
-	mu          sync.Mutex
+	mu           sync.Mutex
 	changedFiles map[string]struct{}
-	lastFile    string
-	timer       *time.Timer
+	lastFile     string
+	timer        *time.Timer
 
-	lazyMu       sync.Mutex
-	lazyPending  bool
-	lazyTimer    *time.Timer
-	lazyFiles    map[string]struct{}
+	lazyMu      sync.Mutex
+	lazyPending bool
+	lazyTimer   *time.Timer
+	lazyFiles   map[string]struct{}
 
 	lastPubFile string
 	lastPubTime time.Time
@@ -52,6 +53,8 @@ type Engine struct {
 
 	startTime time.Time
 	cancel    context.CancelFunc
+	runCtx    context.Context
+	workMu    sync.Mutex
 
 	stats struct {
 		changes atomic.Int64
@@ -65,30 +68,37 @@ func NewEngine(cfg EngineConfig) *Engine {
 		lr = 2000
 	}
 	return &Engine{
-		Watcher:            cfg.Watcher,
-		Executor:           cfg.Executor,
+		Watcher:             cfg.Watcher,
+		Executor:            cfg.Executor,
 		SiteExecutorFactory: cfg.SiteExecutorFactory,
-		Filters:            cfg.Filters,
-		LintCheckers:       cfg.LintCheckers,
-		SkipLint:           cfg.SkipLint,
-		EventBus:           cfg.EventBus,
-		Logger:             cfg.Logger,
-		Debounce:           cfg.Debounce,
-		LazyRebuildMs:      lr,
-		Patterns:           cfg.Patterns,
-		ExcludePatterns:    cfg.ExcludePatterns,
-		CommandsPerPattern: cfg.CommandsPerPattern,
-		ResolvedSites:      cfg.ResolvedSites,
-		DrupalRoot:         cfg.DrupalRoot,
-		Routes:             cfg.Routes,
-		changedFiles:       make(map[string]struct{}),
-		lazyFiles:          make(map[string]struct{}),
-		startTime:          time.Now(),
+		Filters:             cfg.Filters,
+		LintCheckers:        cfg.LintCheckers,
+		SkipLint:            cfg.SkipLint,
+		EventBus:            cfg.EventBus,
+		Logger:              cfg.Logger,
+		Debounce:            cfg.Debounce,
+		LazyRebuildMs:       lr,
+		Patterns:            cfg.Patterns,
+		ExcludePatterns:     cfg.ExcludePatterns,
+		CommandsPerPattern:  cfg.CommandsPerPattern,
+		ResolvedSites:       cfg.ResolvedSites,
+		DrupalRoot:          cfg.DrupalRoot,
+		Routes:              cfg.Routes,
+		changedFiles:        make(map[string]struct{}),
+		lazyFiles:           make(map[string]struct{}),
+		runCtx:              context.Background(),
+		startTime:           time.Now(),
 	}
 }
 
 func (e *Engine) Run(ctx context.Context) error {
-	ctx, e.cancel = context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	e.mu.Lock()
+	e.cancel = cancel
+	e.runCtx = ctx
+	e.stopping.Store(false)
+	e.mu.Unlock()
 	events, errs := e.Watcher.Start(ctx)
 
 	e.Logger.Info("orchestrator started",
@@ -186,8 +196,14 @@ func (e *Engine) hasCRCommand(cmds []string) bool {
 }
 
 func (e *Engine) scheduleLazyRebuild(files map[string]struct{}, dispFile string) {
+	if e.stopping.Load() {
+		return
+	}
 	e.lazyMu.Lock()
 	defer e.lazyMu.Unlock()
+	if e.stopping.Load() {
+		return
+	}
 
 	for f := range files {
 		e.lazyFiles[f] = struct{}{}
@@ -234,6 +250,12 @@ func (e *Engine) flushLazyRebuild() {
 }
 
 func (e *Engine) processBatch() {
+	if e.stopping.Load() {
+		return
+	}
+	e.workMu.Lock()
+	defer e.workMu.Unlock()
+
 	e.mu.Lock()
 	files := e.changedFiles
 	e.changedFiles = make(map[string]struct{})
@@ -248,6 +270,12 @@ func (e *Engine) processBatch() {
 
 	if !e.SkipLint && len(e.LintCheckers) > 0 {
 		if fail := e.lintFiles(files); fail != nil {
+			e.mu.Lock()
+			for file := range files {
+				e.changedFiles[file] = struct{}{}
+			}
+			e.mu.Unlock()
+			e.pending.Store(true)
 			e.Logger.Warn("lint failed", "file", fail.File, "error", fail.Error)
 			if e.EventBus != nil {
 				e.EventBus.Publish(eventbus.TopicError, core.EngineEvent{
@@ -278,14 +306,30 @@ func (e *Engine) processBatch() {
 		return
 	}
 
-	e.executeCacheClear(files, dispFile)
+	e.executeCacheClearLocked(files, dispFile)
 }
 
 func (e *Engine) executeCacheClear(files map[string]struct{}, dispFile string) {
+	if e.stopping.Load() {
+		return
+	}
+	e.workMu.Lock()
+	defer e.workMu.Unlock()
+	e.executeCacheClearLocked(files, dispFile)
+}
+
+func (e *Engine) executeCacheClearLocked(files map[string]struct{}, dispFile string) {
 	e.mu.Lock()
+	ctx := e.runCtx
 	cmds := e.resolveCommands(files)
 	cmdStr := strings.Join(cmds, " + ")
 	e.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil || e.stopping.Load() {
+		return
+	}
 
 	if len(cmds) == 0 {
 		return
@@ -295,13 +339,13 @@ func (e *Engine) executeCacheClear(files map[string]struct{}, dispFile string) {
 	affected := e.affectedSites(files)
 
 	if len(affected) == 0 {
-		result := e.Executor.Execute(context.Background(), cmds, e.DrupalRoot)
+		result := e.Executor.Execute(ctx, cmds, e.DrupalRoot)
 		e.stats.clears.Add(1)
 		metrics.RecordClear("")
-		e.runPostProcessors(context.Background(), core.FileEvent{Path: dispFile}, result)
+		e.runPostProcessors(ctx, core.FileEvent{Path: dispFile}, result)
 		e.publishDrushResult(result, cmdStr, int(changes), dispFile, "")
 	} else {
-		e.executeMultiSite(affected, cmds, cmdStr, int(changes), dispFile)
+		e.executeMultiSite(ctx, affected, cmds, cmdStr, int(changes), dispFile)
 	}
 }
 
@@ -319,7 +363,7 @@ func (e *Engine) resolveCommands(files map[string]struct{}) []string {
 	return cmds
 }
 
-func (e *Engine) executeMultiSite(sites []core.SiteInfo, cmds []string, cmdStr string, changes int, dispFile string) {
+func (e *Engine) executeMultiSite(ctx context.Context, sites []core.SiteInfo, cmds []string, cmdStr string, changes int, dispFile string) {
 	concurrency := 3
 	type siteJob struct {
 		site core.SiteInfo
@@ -335,10 +379,10 @@ func (e *Engine) executeMultiSite(sites []core.SiteInfo, cmds []string, cmdStr s
 				if e.SiteExecutorFactory != nil {
 					exec = e.SiteExecutorFactory(s)
 				}
-				result := exec.Execute(context.Background(), cmds, e.DrupalRoot)
+				result := exec.Execute(ctx, cmds, e.DrupalRoot)
 				e.stats.clears.Add(1)
 				metrics.RecordClear(s.Name)
-				e.runPostProcessors(context.Background(), core.FileEvent{Path: dispFile}, result)
+				e.runPostProcessors(ctx, core.FileEvent{Path: dispFile}, result)
 				e.publishDrushResult(result, cmdStr, changes, dispFile, s.Name)
 				results <- struct{}{}
 			}
@@ -368,11 +412,23 @@ func (e *Engine) isWatchedFile(path string) bool {
 }
 
 func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
+	const maxConcurrentLint = 4
+
+	e.mu.Lock()
+	ctx := e.runCtx
+	e.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	var (
-		mu     sync.Mutex
-		wg     sync.WaitGroup
-		fail   *core.LintResult
+		mu   sync.Mutex
+		wg   sync.WaitGroup
+		fail *core.LintResult
 	)
+	sem := make(chan struct{}, maxConcurrentLint)
 	for f := range files {
 		if !e.isWatchedFile(f) {
 			continue
@@ -385,13 +441,21 @@ func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
 		if !ok {
 			continue
 		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return &core.LintResult{File: f, Error: ctx.Err().Error()}
+		}
 		wg.Add(1)
 		go func(path string, chk core.LintChecker) {
 			defer wg.Done()
-			if result := chk.Lint(path); result != nil {
+			defer func() { <-sem }()
+			if result := core.LintWithContext(ctx, chk, path); result != nil {
 				mu.Lock()
 				if fail == nil {
 					fail = result
+					cancel()
 				}
 				mu.Unlock()
 			}
@@ -511,9 +575,24 @@ func resolveCommand(file string, commandsPerPattern map[string]string) []string 
 // Shutdown cancels the engine's context, stopping all goroutines.
 // Implements do.Shutdowner for graceful DI lifecycle management.
 func (e *Engine) Shutdown() error {
-	if e.cancel != nil {
-		e.cancel()
+	e.stopping.Store(true)
+	e.mu.Lock()
+	cancel := e.cancel
+	if e.timer != nil {
+		e.timer.Stop()
 	}
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	e.lazyMu.Lock()
+	if e.lazyTimer != nil {
+		e.lazyTimer.Stop()
+	}
+	e.lazyPending = false
+	e.lazyMu.Unlock()
+	e.workMu.Lock()
+	defer e.workMu.Unlock()
 	return nil
 }
 

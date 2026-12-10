@@ -23,6 +23,7 @@ func Register(i do.Injector) error {
 	exec := do.MustInvoke[core.CommandExecutor](i)
 	bus := do.MustInvoke[*eventbus.EventBus](i)
 	dr := do.MustInvoke[app.DrupalRoot](i)
+	workDir := do.MustInvoke[app.WorkDir](i)
 
 	filters := []core.EventFilter{
 		adapters.NewPatternFilter(cfg.Patterns),
@@ -30,12 +31,15 @@ func Register(i do.Injector) error {
 		adapters.NewDotfileFilter(),
 	}
 
-	lintCheckers := buildLintCheckers(cfg)
+	lintCheckers := buildLintCheckers(cfg, string(workDir))
 	lintCheckers = wrapWithCache(lintCheckers)
 
 	engine := NewEngine(EngineConfig{
-		Watcher:            watcher,
-		Executor:           exec,
+		Watcher:  watcher,
+		Executor: exec,
+		SiteExecutorFactory: func(site core.SiteInfo) core.CommandExecutor {
+			return adapters.NewSiteAwareDrushExecutor(cfg, site.Name, site.URI)
+		},
 		Filters:            filters,
 		LintCheckers:       lintCheckers,
 		SkipLint:           cfg.SkipLint,
@@ -73,7 +77,7 @@ func Run(i do.Injector, ctx context.Context) error {
 	return ctx.Err()
 }
 
-func buildLintCheckers(cfg *config.Config) map[string]core.LintChecker {
+func buildLintCheckers(cfg *config.Config, root string) map[string]core.LintChecker {
 	if cfg.SkipLint {
 		return nil
 	}
@@ -89,7 +93,7 @@ func buildLintCheckers(cfg *config.Config) map[string]core.LintChecker {
 		switch ext {
 		case ".php":
 			if phpcsStd != "" {
-				m[ext] = adapters.NewPhpCsLintChecker(phpcsStd)
+				m[ext] = adapters.NewPhpCsLintCheckerAtRoot(phpcsStd, root)
 			} else {
 				m[ext] = adapters.NewPhpLintChecker()
 			}
@@ -103,7 +107,7 @@ func buildLintCheckers(cfg *config.Config) map[string]core.LintChecker {
 	if phpcsStd != "" {
 		for _, ext := range []string{".css", ".js"} {
 			if _, ok := m[ext]; !ok {
-				m[ext] = adapters.NewPhpCsLintChecker(phpcsStd)
+				m[ext] = adapters.NewPhpCsLintCheckerAtRoot(phpcsStd, root)
 			}
 		}
 	}
@@ -112,7 +116,7 @@ func buildLintCheckers(cfg *config.Config) map[string]core.LintChecker {
 		if phpLike[p] {
 			if _, ok := m[p]; !ok {
 				if phpcsStd != "" {
-					m[p] = adapters.NewPhpCsLintChecker(phpcsStd)
+					m[p] = adapters.NewPhpCsLintCheckerAtRoot(phpcsStd, root)
 				} else {
 					m[p] = adapters.NewPhpLintChecker()
 				}

@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"context"
 	"os/exec"
 	"strings"
 
@@ -14,7 +15,11 @@ func NewPhpLintChecker() *PhpLintChecker {
 }
 
 func (c *PhpLintChecker) Lint(filePath string) *core.LintResult {
-	cmd := exec.Command("php", "-l", filePath)
+	return c.LintContext(context.Background(), filePath)
+}
+
+func (c *PhpLintChecker) LintContext(ctx context.Context, filePath string) *core.LintResult {
+	cmd := exec.CommandContext(ctx, "php", "-l", filePath)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil

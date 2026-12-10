@@ -2,10 +2,12 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,7 +148,7 @@ func TestAffectedSites_MultiSiteTriggerAll(t *testing.T) {
 		},
 	}
 	files := map[string]struct{}{
-		"/drupal/sites/admin/modules/custom/a.module": {},
+		"/drupal/sites/admin/modules/custom/a.module":   {},
 		"/drupal/sites/default/modules/custom/b.module": {},
 	}
 	result := e.affectedSites(files)
@@ -270,6 +272,229 @@ func TestEngineRun_ContextCancellation(t *testing.T) {
 	}
 }
 
+func TestProcessBatch_LintFailureRetainsFiles(t *testing.T) {
+	var calls atomic.Int32
+	checker := &stubLintChecker{result: &core.LintResult{File: "test.php", Error: "syntax error"}}
+	e := &Engine{
+		Executor: executorFunc(func(context.Context, []string, string) core.ExecutionResult {
+			calls.Add(1)
+			return core.ExecutionResult{ExitCode: 0}
+		}),
+		Logger:             testLogger(),
+		LintCheckers:       map[string]core.LintChecker{".php": checker},
+		Routes:             []string{"test.php"},
+		CommandsPerPattern: map[string]string{".php": "cc plugin"},
+		changedFiles:       map[string]struct{}{"test.php": {}},
+		lastFile:           "test.php",
+	}
+
+	e.processBatch()
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("expected lint failure to skip execution, got %d calls", got)
+	}
+	if _, ok := e.changedFiles["test.php"]; !ok {
+		t.Fatal("expected failed file to remain queued")
+	}
+	if !e.pending.Load() {
+		t.Fatal("expected a pending batch after lint failure")
+	}
+
+	checker.result = nil
+	e.processBatch()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected retained file to execute after lint passes, got %d calls", got)
+	}
+	if len(e.changedFiles) != 0 {
+		t.Fatalf("expected successful batch to be removed, got %v", e.changedFiles)
+	}
+}
+
+func TestLintFiles_LimitsConcurrency(t *testing.T) {
+	checker := &concurrentLintChecker{}
+	files := make(map[string]struct{})
+	for i := 0; i < 12; i++ {
+		files[fmt.Sprintf("docroot/modules/custom/file%d.php", i)] = struct{}{}
+	}
+	e := &Engine{
+		LintCheckers: map[string]core.LintChecker{".php": checker},
+		Routes:       []string{"docroot/modules/custom"},
+	}
+
+	if fail := e.lintFiles(files); fail != nil {
+		t.Fatalf("expected lint to pass, got %+v", fail)
+	}
+	if got := checker.max.Load(); got > 4 {
+		t.Errorf("expected at most 4 concurrent linters, got %d", got)
+	} else if got < 2 {
+		t.Errorf("expected concurrent linting, got maximum %d", got)
+	}
+}
+
+func TestEngineExecutionsDoNotOverlap(t *testing.T) {
+	var calls, active, maxActive atomic.Int32
+	started := make(chan int32, 2)
+	release := make(chan struct{})
+	exec := executorFunc(func(context.Context, []string, string) core.ExecutionResult {
+		call := calls.Add(1)
+		current := active.Add(1)
+		for {
+			previous := maxActive.Load()
+			if current <= previous || maxActive.CompareAndSwap(previous, current) {
+				break
+			}
+		}
+		started <- call
+		if call == 1 {
+			<-release
+		}
+		active.Add(-1)
+		return core.ExecutionResult{ExitCode: 0}
+	})
+	files := map[string]struct{}{"test.php": {}}
+	e := &Engine{
+		Executor:           exec,
+		Logger:             testLogger(),
+		CommandsPerPattern: map[string]string{".php": "cc plugin"},
+		changedFiles:       map[string]struct{}{"test.php": {}},
+		lastFile:           "test.php",
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		e.processBatch()
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first execution did not start")
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		e.executeCacheClear(files, "test.php")
+	}()
+	select {
+	case call := <-started:
+		t.Errorf("execution %d overlapped the first execution", call)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	wg.Wait()
+
+	if got := maxActive.Load(); got != 1 {
+		t.Errorf("expected serialized executions, maximum was %d", got)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("expected 2 executions, got %d", got)
+	}
+}
+
+func TestShutdownCancelsActiveExecution(t *testing.T) {
+	started := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &Engine{
+		Executor: executorFunc(func(ctx context.Context, _ []string, _ string) core.ExecutionResult {
+			close(started)
+			<-ctx.Done()
+			return core.ExecutionResult{ExitCode: -1, Stderr: ctx.Err().Error()}
+		}),
+		Logger:             testLogger(),
+		CommandsPerPattern: map[string]string{".php": "cc plugin"},
+		runCtx:             ctx,
+		cancel:             cancel,
+	}
+
+	executionDone := make(chan struct{})
+	go func() {
+		e.executeCacheClear(map[string]struct{}{"test.php": {}}, "test.php")
+		close(executionDone)
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("execution did not start")
+	}
+
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- e.Shutdown() }()
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown did not cancel active execution")
+	}
+	<-executionDone
+}
+
+func TestEngineRunAndShutdown(t *testing.T) {
+	started := make(chan struct{})
+	watcher := &mockWatcher{
+		eventsCh:  make(chan core.FileEvent),
+		errsCh:    make(chan error),
+		startedCh: started,
+	}
+	e := &Engine{Watcher: watcher, Logger: testLogger()}
+	runDone := make(chan error, 1)
+	go func() { runDone <- e.Run(context.Background()) }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not start")
+	}
+	if err := e.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-runDone:
+		if err != context.Canceled {
+			t.Errorf("expected context.Canceled, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("engine did not stop")
+	}
+}
+
+type stubLintChecker struct {
+	result *core.LintResult
+}
+
+func (c *stubLintChecker) Lint(string) *core.LintResult { return c.result }
+
+type concurrentLintChecker struct {
+	active atomic.Int32
+	max    atomic.Int32
+}
+
+func (c *concurrentLintChecker) Lint(string) *core.LintResult { return nil }
+
+func (c *concurrentLintChecker) LintContext(ctx context.Context, _ string) *core.LintResult {
+	current := c.active.Add(1)
+	defer c.active.Add(-1)
+	for {
+		previous := c.max.Load()
+		if current <= previous || c.max.CompareAndSwap(previous, current) {
+			break
+		}
+	}
+	select {
+	case <-time.After(25 * time.Millisecond):
+		return nil
+	case <-ctx.Done():
+		return &core.LintResult{Error: ctx.Err().Error()}
+	}
+}
+
+type executorFunc func(context.Context, []string, string) core.ExecutionResult
+
+func (f executorFunc) Execute(ctx context.Context, cmds []string, dir string) core.ExecutionResult {
+	return f(ctx, cmds, dir)
+}
+
 type mockFilter struct {
 	allow bool
 }
@@ -287,17 +512,21 @@ func (m *mockExecutor) Execute(_ context.Context, cmds []string, _ string) core.
 }
 
 type mockWatcher struct {
-	eventsCh chan core.FileEvent
-	errsCh   chan error
-	started  bool
+	eventsCh  chan core.FileEvent
+	errsCh    chan error
+	started   bool
+	startedCh chan struct{}
 }
 
 func (m *mockWatcher) Start(_ context.Context) (<-chan core.FileEvent, <-chan error) {
 	m.started = true
+	if m.startedCh != nil {
+		close(m.startedCh)
+	}
 	return m.eventsCh, m.errsCh
 }
 
-func (m *mockWatcher) Add(path string) error  { return nil }
+func (m *mockWatcher) Add(path string) error    { return nil }
 func (m *mockWatcher) Remove(path string) error { return nil }
 func (m *mockWatcher) Close() error {
 	close(m.eventsCh)

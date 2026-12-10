@@ -27,7 +27,7 @@ func NewDrushExecutor(cfg DrushConfig) *DrushExecutor {
 
 func (e *DrushExecutor) Execute(ctx context.Context, commands []string, dir string) core.ExecutionResult {
 	start := time.Now()
-	result := drush.RunCacheClears(e.cfg, commands)
+	result := drush.RunCacheClearsContext(ctx, e.cfg, commands, dir)
 	return core.ExecutionResult{
 		ExitCode: result.ExitCode,
 		Stdout:   result.Stdout,
@@ -64,7 +64,7 @@ func (e *SiteAwareDrushExecutor) Execute(ctx context.Context, commands []string,
 		uri:         e.uri,
 	}
 	start := time.Now()
-	result := drush.RunCacheClears(siteCfg, commands)
+	result := drush.RunCacheClearsContext(ctx, siteCfg, commands, dir)
 	return core.ExecutionResult{
 		ExitCode: result.ExitCode,
 		Stdout:   result.Stdout,

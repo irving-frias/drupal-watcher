@@ -102,8 +102,8 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	m := config.NewManager()
 
 	cfg := config.Config{
-		Routes:   []string{"test/routes"},
-		Debounce: 300,
+		Routes:       []string{"test/routes"},
+		Debounce:     300,
 		DrushCommand: "cc all",
 	}
 
@@ -145,9 +145,15 @@ func TestCache(t *testing.T) {
 	m := config.NewManager()
 
 	// Load once
-	cfg1, _ := m.LoadConfig(tmp)
+	cfg1, err := m.LoadConfig(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Load again (should use cache)
-	cfg2, _ := m.LoadConfig(tmp)
+	cfg2, err := m.LoadConfig(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if &cfg1 == &cfg2 {
 		t.Error("LoadConfig should return a copy, not cached pointer")
@@ -155,9 +161,60 @@ func TestCache(t *testing.T) {
 
 	// Invalidate
 	m.InvalidateConfigCache(tmp)
-	cfg3, _ := m.LoadConfig(tmp)
+	cfg3, err := m.LoadConfig(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if cfg3.Debounce != cfg1.Debounce {
 		t.Errorf("expected same debounce after reload, got %d vs %d", cfg3.Debounce, cfg1.Debounce)
+	}
+}
+
+func TestLoadConfigDottedMapKeys(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "configs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	yaml := []byte(`commandsPerPattern:
+  .html.twig: cc render
+  .links.menu.yml: cr
+  .info.yml: cr
+lintCommands:
+  .php: php -l
+debounce: 800
+`)
+	if err := os.WriteFile(filepath.Join(tmp, "configs", "config.yaml"), yaml, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := config.NewManager()
+	cfg, err := m.LoadConfig(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.CommandsPerPattern[".html.twig"]; got != "cc render" {
+		t.Errorf("expected dotted Twig key to remain flat, got %q", got)
+	}
+	if got := cfg.CommandsPerPattern[".links.menu.yml"]; got != "cr" {
+		t.Errorf("expected dotted menu key to remain flat, got %q", got)
+	}
+	if got := cfg.LintCommands[".php"]; got != "php -l" {
+		t.Errorf("expected PHP lint command, got %q", got)
+	}
+}
+
+func TestLoadConfigInvalidYAML(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "configs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "configs", "config.yaml"), []byte("routes: [\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := config.NewManager()
+	if _, err := m.LoadConfig(tmp); err == nil {
+		t.Fatal("expected malformed YAML to return an error")
 	}
 }
 

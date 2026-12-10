@@ -61,16 +61,16 @@ func (w *PollingWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-ch
 		w.snapshot = w.scan()
 		w.mu.Unlock()
 
-		ticker := time.NewTicker(w.interval)
-		defer ticker.Stop()
-
+		interval := w.interval
+		timer := time.NewTimer(interval)
+		defer timer.Stop()
 		idleCount := 0
 
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
 				w.mu.Lock()
 				prev := w.snapshot
 				curr := w.scan()
@@ -89,20 +89,16 @@ func (w *PollingWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-ch
 				if len(diffs) == 0 {
 					idleCount++
 					if idleCount >= 3 {
-						ticker.Stop()
-						backoff := w.interval * time.Duration(1+idleCount/3)
-						if backoff > w.maxBackoff {
-							backoff = w.maxBackoff
+						interval *= 2
+						if interval > w.maxBackoff {
+							interval = w.maxBackoff
 						}
-						ticker = time.NewTicker(backoff)
 					}
 				} else {
 					idleCount = 0
-					if ticker.C != time.NewTicker(w.interval).C {
-						ticker.Stop()
-						ticker = time.NewTicker(w.interval)
-					}
+					interval = w.interval
 				}
+				timer.Reset(interval)
 			}
 		}
 	}()

@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/irving-frias/drupal-watcher/internal/app"
+	modules "github.com/irving-frias/drupal-watcher/internal/app/modules"
 	orcmod "github.com/irving-frias/drupal-watcher/internal/app/modules/orchestrator"
 	uimod "github.com/irving-frias/drupal-watcher/internal/app/modules/ui"
-	modules "github.com/irving-frias/drupal-watcher/internal/app/modules"
 	"github.com/irving-frias/drupal-watcher/internal/config"
 	"github.com/irving-frias/drupal-watcher/internal/health"
 	"github.com/irving-frias/drupal-watcher/internal/validate"
@@ -44,7 +47,7 @@ func main() {
 		root = args[0]
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
 	i, err := app.Setup(
@@ -60,13 +63,17 @@ func main() {
 	}
 
 	defer func() {
-		app.Shutdown(i, context.Background())
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer shutdownCancel()
+		if err := app.Shutdown(i, shutdownCtx); err != nil {
+			fmt.Fprintf(os.Stderr, "Shutdown: %v\n", err)
+		}
 		config.RemovePid(root)
 	}()
 
 	if err := config.WritePid(root); err != nil {
 		fmt.Fprintf(os.Stderr, "PID: %v\n", err)
-		os.Exit(1)
+		return
 	}
 
 	go health.Run(ctx)
@@ -80,9 +87,10 @@ func main() {
 	}()
 
 	// Start TUI (blocks until quit).
-	if err := uimod.Run(ctx, i); err != nil && err != context.Canceled {
+	err = uimod.Run(ctx, i)
+	cancel()
+	if err != nil && err != context.Canceled {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
 	}
 }
 
@@ -108,10 +116,10 @@ func printUsage() {
 	fmt.Println(`Drupal Watcher — file watcher with auto drush cache clears
 
 Usage:
-  modular-watcher [root]       Start watching (default: .)
-  modular-watcher validate     Validate configuration and environment
-  modular-watcher version      Print version
-  modular-watcher help         Show this help
+  drupal-watcher [root]          Start watching (default: .)
+  drupal-watcher validate [root] Validate configuration and environment
+  drupal-watcher version         Print version
+  drupal-watcher help            Show this help
 
 The TUI opens automatically. Press Ctrl+C or Ctrl+D to quit.`)
 }
