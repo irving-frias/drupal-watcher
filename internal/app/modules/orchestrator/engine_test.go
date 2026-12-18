@@ -330,6 +330,69 @@ func TestLintFiles_LimitsConcurrency(t *testing.T) {
 	}
 }
 
+func TestLintCheckerForFilePrefersLongestSuffix(t *testing.T) {
+	php := &stubLintChecker{}
+	twig := &stubLintChecker{}
+	htmlTwig := &stubLintChecker{}
+	yml := &stubLintChecker{}
+	infoYml := &stubLintChecker{}
+	checkers := map[string]core.LintChecker{
+		".php":       php,
+		".twig":      twig,
+		".html.twig": htmlTwig,
+		".yml":       yml,
+		".info.yml":  infoYml,
+	}
+
+	cases := []struct {
+		path string
+		want core.LintChecker
+	}{
+		{"docroot/modules/custom/node.html.twig", htmlTwig},
+		{"docroot/modules/custom/other.twig", twig},
+		{"docroot/modules/custom/foo.php", php},
+		{"docroot/modules/custom/foo.info.yml", infoYml},
+		{"docroot/modules/custom/services.yml", yml},
+	}
+	for _, tc := range cases {
+		got, ok := lintCheckerForFile(tc.path, checkers)
+		if !ok {
+			t.Errorf("expected checker for %s", tc.path)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("lintCheckerForFile(%s) returned wrong checker", tc.path)
+		}
+	}
+
+	// Legacy Drupal 7 .info files keep mapping to the YAML checker.
+	got, ok := lintCheckerForFile("docroot/modules/custom/foo.info", map[string]core.LintChecker{".yml": yml})
+	if !ok || got != yml {
+		t.Error("expected legacy .info to use .yml checker")
+	}
+}
+
+func TestLintFilesTimeout(t *testing.T) {
+	checker := &blockingLintChecker{}
+	e := &Engine{
+		LintCheckers: map[string]core.LintChecker{".php": checker},
+		LintTimeout:  30 * time.Millisecond,
+		Routes:       []string{"docroot/modules/custom"},
+	}
+	files := map[string]struct{}{"docroot/modules/custom/slow.php": {}}
+	start := time.Now()
+	fail := e.lintFiles(files)
+	if fail == nil {
+		t.Fatal("expected timeout failure")
+	}
+	if !strings.Contains(fail.Error, "lint timeout after 30ms") {
+		t.Errorf("expected timeout error, got %q", fail.Error)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("lint timeout took too long: %s", elapsed)
+	}
+}
+
 func TestEngineExecutionsDoNotOverlap(t *testing.T) {
 	var calls, active, maxActive atomic.Int32
 	started := make(chan int32, 2)
@@ -464,6 +527,15 @@ type stubLintChecker struct {
 }
 
 func (c *stubLintChecker) Lint(string) *core.LintResult { return c.result }
+
+type blockingLintChecker struct{}
+
+func (c *blockingLintChecker) Lint(string) *core.LintResult { return nil }
+
+func (c *blockingLintChecker) LintContext(ctx context.Context, file string) *core.LintResult {
+	<-ctx.Done()
+	return &core.LintResult{File: file, Error: ctx.Err().Error()}
+}
 
 type concurrentLintChecker struct {
 	active atomic.Int32

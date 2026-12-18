@@ -8,22 +8,24 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/irving-frias/drupal-watcher/internal/config"
 	"github.com/irving-frias/drupal-watcher/internal/drupal"
 	"github.com/irving-frias/drupal-watcher/internal/drush"
+	"github.com/irving-frias/drupal-watcher/pkg/adapters"
 )
 
 type Result struct {
-	Pass    bool
-	Entries []Entry
+	Pass    bool    `json:"pass"`
+	Entries []Entry `json:"entries"`
 }
 
 type Entry struct {
-	Field   string
-	Message string
-	OK      bool
+	Field   string `json:"field"`
+	Message string `json:"message"`
+	OK      bool   `json:"ok"`
 }
 
 func Validate(root string) Result {
@@ -138,12 +140,26 @@ func Validate(root string) Result {
 	}
 
 	// Validate CommandsPerPattern
-	for pattern, cmd := range cfg.CommandsPerPattern {
+	for _, pattern := range sortedMapKeys(cfg.CommandsPerPattern) {
+		cmd := cfg.CommandsPerPattern[pattern]
 		if ok := validateCommand(cmd); !ok {
 			res.Entries = append(res.Entries, Entry{Field: fmt.Sprintf("commandsPerPattern[%s]", pattern), Message: fmt.Sprintf("Unknown command: %s", cmd)})
 			res.Pass = false
 		} else {
 			res.Entries = append(res.Entries, Entry{Field: fmt.Sprintf("commandsPerPattern[%s]", pattern), Message: cmd, OK: true})
+		}
+	}
+
+	// Validate LintCommands
+	for _, ext := range sortedMapKeys(cfg.LintCommands) {
+		cmd := cfg.LintCommands[ext]
+		ok, msg := validateLintCommand(cmd, root)
+		field := fmt.Sprintf("lintCommands[%s]", ext)
+		if ok {
+			res.Entries = append(res.Entries, Entry{Field: field, Message: msg, OK: true})
+		} else {
+			res.Entries = append(res.Entries, Entry{Field: field, Message: msg})
+			res.Pass = false
 		}
 	}
 
@@ -187,6 +203,36 @@ func validateCommand(cmd string) bool {
 		return true
 	}
 	return strings.HasPrefix(cmd, "php ") || cmd == "php -l" || cmd == "yaml"
+}
+
+func sortedMapKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func validateLintCommand(cmd, root string) (bool, string) {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return true, "Disabled"
+	}
+	if cmd == "yaml" {
+		return true, cmd
+	}
+	tokens, err := adapters.SplitCommand(cmd)
+	if err != nil {
+		return false, fmt.Sprintf("Invalid lint command: %v", err)
+	}
+	if len(tokens) == 0 {
+		return true, "Disabled"
+	}
+	if _, ok := adapters.ResolveCommandBinary(tokens[0], root); !ok {
+		return false, fmt.Sprintf("Lint command not found: %s", tokens[0])
+	}
+	return true, cmd
 }
 
 func findPHPCS(root string) string {

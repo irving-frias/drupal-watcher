@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -22,6 +23,7 @@ type Engine struct {
 	SiteExecutorFactory func(site core.SiteInfo) core.CommandExecutor
 	Filters             []core.EventFilter
 	LintCheckers        map[string]core.LintChecker
+	LintTimeout         time.Duration
 	SkipLint            bool
 	EventBus            *eventbus.EventBus
 	Logger              *slog.Logger
@@ -67,12 +69,17 @@ func NewEngine(cfg EngineConfig) *Engine {
 	if lr <= 0 {
 		lr = 2000
 	}
+	lintTimeout := cfg.LintTimeout
+	if lintTimeout <= 0 {
+		lintTimeout = 30 * time.Second
+	}
 	return &Engine{
 		Watcher:             cfg.Watcher,
 		Executor:            cfg.Executor,
 		SiteExecutorFactory: cfg.SiteExecutorFactory,
 		Filters:             cfg.Filters,
 		LintCheckers:        cfg.LintCheckers,
+		LintTimeout:         lintTimeout,
 		SkipLint:            cfg.SkipLint,
 		EventBus:            cfg.EventBus,
 		Logger:              cfg.Logger,
@@ -433,11 +440,7 @@ func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
 		if !e.isWatchedFile(f) {
 			continue
 		}
-		ext := filepath.Ext(f)
-		if ext == ".info" {
-			ext = ".yml"
-		}
-		checker, ok := e.LintCheckers[ext]
+		checker, ok := lintCheckerForFile(f, e.LintCheckers)
 		if !ok {
 			continue
 		}
@@ -451,7 +454,23 @@ func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
 		go func(path string, chk core.LintChecker) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if result := core.LintWithContext(ctx, chk, path); result != nil {
+			lintCtx := ctx
+			var cancelTimeout context.CancelFunc
+			if e.LintTimeout > 0 {
+				lintCtx, cancelTimeout = context.WithTimeout(ctx, e.LintTimeout)
+				defer cancelTimeout()
+			}
+			result := core.LintWithContext(lintCtx, chk, path)
+			if result == nil && ctx.Err() == nil && errors.Is(lintCtx.Err(), context.DeadlineExceeded) {
+				result = &core.LintResult{File: path, Error: "lint timeout"}
+			}
+			if result != nil {
+				if ctx.Err() == nil && errors.Is(lintCtx.Err(), context.DeadlineExceeded) {
+					result = &core.LintResult{
+						File:  result.File,
+						Error: fmt.Sprintf("lint timeout after %s: %s", e.LintTimeout, result.Error),
+					}
+				}
 				mu.Lock()
 				if fail == nil {
 					fail = result
@@ -463,6 +482,34 @@ func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
 	}
 	wg.Wait()
 	return fail
+}
+
+// lintCheckerForFile returns the most specific configured linter for a file.
+// Compound suffixes such as ".html.twig" or ".info.yml" take precedence over
+// shorter extensions, matching commandsPerPattern behavior.
+func lintCheckerForFile(path string, checkers map[string]core.LintChecker) (core.LintChecker, bool) {
+	if len(checkers) == 0 {
+		return nil, false
+	}
+	base := filepath.Base(path)
+	bestKey := ""
+	for key := range checkers {
+		if key == "" {
+			continue
+		}
+		if strings.HasSuffix(base, key) && len(key) > len(bestKey) {
+			bestKey = key
+		}
+	}
+	if bestKey != "" {
+		return checkers[bestKey], true
+	}
+	ext := filepath.Ext(path)
+	if ext == ".info" {
+		ext = ".yml"
+	}
+	checker, ok := checkers[ext]
+	return checker, ok
 }
 
 func (e *Engine) affectedSites(files map[string]struct{}) []core.SiteInfo {
@@ -611,6 +658,7 @@ type EngineConfig struct {
 	SiteExecutorFactory func(site core.SiteInfo) core.CommandExecutor
 	Filters             []core.EventFilter
 	LintCheckers        map[string]core.LintChecker
+	LintTimeout         time.Duration
 	SkipLint            bool
 	EventBus            *eventbus.EventBus
 	Logger              *slog.Logger

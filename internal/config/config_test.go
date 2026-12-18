@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/irving-frias/drupal-watcher/internal/config"
@@ -307,6 +308,104 @@ func TestRouteNormalization(t *testing.T) {
 	expected := "docroot/modules/custom"
 	if validated.Routes[0] != expected {
 		t.Errorf("expected %s, got %s", expected, validated.Routes[0])
+	}
+}
+
+func TestValidateConfigMergesLintCommands(t *testing.T) {
+	m := config.NewManager()
+	cfg := m.ValidateConfig(config.Config{
+		LintCommands: map[string]string{
+			".php":  "",
+			".twig": "vendor/bin/twig-lint {file}",
+		},
+	}, "")
+
+	if got := cfg.LintCommands[".twig"]; got != "vendor/bin/twig-lint {file}" {
+		t.Errorf("expected custom .twig command, got %q", got)
+	}
+	if got, ok := cfg.LintCommands[".php"]; !ok || got != "" {
+		t.Errorf("expected explicit empty .php override to be preserved, got %q (present=%v)", got, ok)
+	}
+	if got := cfg.LintCommands[".module"]; got != "php -l" {
+		t.Errorf("expected default .module command, got %q", got)
+	}
+	if got := cfg.LintCommands[".yaml"]; got != "yaml" {
+		t.Errorf("expected default .yaml command, got %q", got)
+	}
+}
+
+func TestSaveConfigUsesCamelCaseYAML(t *testing.T) {
+	tmp := t.TempDir()
+	m := config.NewManager()
+	if _, err := m.LoadConfig(tmp); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(tmp, "configs", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	for _, key := range []string{"commandsPerPattern:", "lintCommands:", "lintTimeoutMs:", "excludePatterns:", "showLogo:", "watchMode: auto"} {
+		if !strings.Contains(content, key) {
+			t.Errorf("expected %q in generated YAML:\n%s", key, content)
+		}
+	}
+	for _, key := range []string{"commandsperpattern:", "lintcommands:", "linttimeoutms:"} {
+		if strings.Contains(content, key) {
+			t.Errorf("unexpected lowercased key %q in generated YAML:\n%s", key, content)
+		}
+	}
+
+	reloaded, err := m.LoadConfig(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.LintTimeoutMs != 30000 {
+		t.Errorf("expected lintTimeoutMs 30000 after reload, got %d", reloaded.LintTimeoutMs)
+	}
+	if reloaded.CommandsPerPattern[".html.twig"] != "cc render" {
+		t.Errorf("expected commandsPerPattern to round-trip, got %v", reloaded.CommandsPerPattern)
+	}
+}
+
+func TestLintTimeoutDefaultAndOverride(t *testing.T) {
+	m := config.NewManager()
+	def := m.GetDefaultConfig(t.TempDir())
+	if def.LintTimeoutMs != 30000 {
+		t.Fatalf("expected default lintTimeoutMs 30000, got %d", def.LintTimeoutMs)
+	}
+	cfg := m.ValidateConfig(config.Config{LintTimeoutMs: 5000}, t.TempDir())
+	if cfg.LintTimeoutMs != 5000 {
+		t.Errorf("expected custom lintTimeoutMs 5000, got %d", cfg.LintTimeoutMs)
+	}
+}
+
+func TestSaveLogoPreferencePreservesYAML(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "configs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(tmp, "configs", "config.yaml")
+	original := "# keep this comment\nroutes:\n  - docroot/modules/custom\nshowLogo: true\ncustomField: keep-me\n"
+	if err := os.WriteFile(path, []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := config.SaveLogoPreference(tmp, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	for _, want := range []string{"# keep this comment", "showLogo: false", "customField: keep-me"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("expected %q to be preserved/updated:\n%s", want, content)
+		}
+	}
+	if strings.Contains(content, "showLogo: true") {
+		t.Errorf("expected showLogo to be updated:\n%s", content)
 	}
 }
 

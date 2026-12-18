@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/irving-frias/drupal-watcher/internal/app"
 	"github.com/irving-frias/drupal-watcher/internal/app/eventbus"
@@ -42,6 +43,7 @@ func Register(i do.Injector) error {
 		},
 		Filters:            filters,
 		LintCheckers:       lintCheckers,
+		LintTimeout:        time.Duration(cfg.GetLintTimeoutMs()) * time.Millisecond,
 		SkipLint:           cfg.SkipLint,
 		EventBus:           bus,
 		Logger:             adapters.NewDiscardLogger(),
@@ -81,53 +83,75 @@ func buildLintCheckers(cfg *config.Config, root string) map[string]core.LintChec
 	if cfg.SkipLint {
 		return nil
 	}
-	m := make(map[string]core.LintChecker)
 	exts := cfg.GetLintCommands()
 	if exts == nil {
 		return nil
 	}
 
+	m := make(map[string]core.LintChecker)
+	disabled := make(map[string]bool)
 	phpcsStd := cfg.GetPhpCsStandard()
 
-	for ext := range exts {
-		switch ext {
-		case ".php":
-			if phpcsStd != "" {
-				m[ext] = adapters.NewPhpCsLintCheckerAtRoot(phpcsStd, root)
-			} else {
-				m[ext] = adapters.NewPhpLintChecker()
-			}
-		case ".yml", ".yaml":
-			m[ext] = adapters.NewYamlLintChecker()
+	newPHPChecker := func() core.LintChecker {
+		if phpcsStd != "" {
+			return adapters.NewPhpCsLintCheckerAtRoot(phpcsStd, root)
 		}
+		return adapters.NewPhpLintChecker()
 	}
 
-	phpLike := map[string]bool{
-		".php": true, ".module": true, ".inc": true, ".theme": true,
-		".install": true, ".profile": true, ".engine": true,
+	for ext, rawCmd := range exts {
+		cmd := strings.TrimSpace(rawCmd)
+		if cmd == "" {
+			// An explicit empty command disables linting for this extension.
+			disabled[ext] = true
+			continue
+		}
+		switch {
+		case cmd == "yaml":
+			m[ext] = adapters.NewYamlLintChecker()
+		case isBuiltinPHPLintCommand(cmd) && isPHPLikeExtension(ext):
+			m[ext] = newPHPChecker()
+		default:
+			m[ext] = adapters.NewCommandLintChecker(cmd, root)
+		}
 	}
 
 	// Always lint PHP-like Drupal extensions regardless of the user's pattern
 	// list. Only files matching the watched patterns reach the lint stage.
-	for ext := range phpLike {
-		if _, ok := m[ext]; ok {
+	for _, ext := range []string{".php", ".module", ".inc", ".theme", ".install", ".profile", ".engine"} {
+		if _, ok := m[ext]; ok || disabled[ext] {
 			continue
 		}
-		if phpcsStd != "" {
-			m[ext] = adapters.NewPhpCsLintCheckerAtRoot(phpcsStd, root)
-		} else {
-			m[ext] = adapters.NewPhpLintChecker()
-		}
+		m[ext] = newPHPChecker()
 	}
 
 	// Ensure YAML checkers exist for Drupal 8+ config files.
 	for _, ext := range []string{".yml", ".yaml"} {
-		if _, ok := m[ext]; !ok {
-			m[ext] = adapters.NewYamlLintChecker()
+		if _, ok := m[ext]; ok || disabled[ext] {
+			continue
 		}
+		m[ext] = adapters.NewYamlLintChecker()
 	}
 
 	return m
+}
+
+func isBuiltinPHPLintCommand(cmd string) bool {
+	switch cmd {
+	case "php -l", "php -l {file}":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPHPLikeExtension(ext string) bool {
+	switch ext {
+	case ".php", ".module", ".inc", ".theme", ".install", ".profile", ".engine":
+		return true
+	default:
+		return false
+	}
 }
 
 func wrapWithCache(checkers map[string]core.LintChecker) map[string]core.LintChecker {

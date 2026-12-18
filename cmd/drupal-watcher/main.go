@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"runtime"
@@ -49,6 +51,10 @@ func main() {
 		os.Setenv("NO_COLOR", "1")
 	}
 	utils.SetColorsEnabled(!noColor)
+	if jsonOut {
+		// Keep stdout clean for NDJSON events and validate JSON output.
+		pterm.SetDefaultOutput(io.Discard)
+	}
 
 	if len(positional) > 0 {
 		arg := positional[0]
@@ -57,7 +63,7 @@ func main() {
 			if len(positional) > 1 {
 				root = positional[1]
 			}
-			runValidate(root)
+			runValidate(root, jsonOut)
 			return
 		}
 		if arg == "--version" || arg == "-V" || arg == "version" {
@@ -135,13 +141,19 @@ func isCommand(s string) bool {
 	return s == "start" || s == "watch" || s == "validate"
 }
 
-func runValidate(root string) {
+func runValidate(root string, jsonOut bool) {
 	result := validate.Validate(root)
-	for _, e := range result.Entries {
-		if e.OK {
-			pterm.Success.Printfln("  %s: %s", e.Field, e.Message)
-		} else {
-			pterm.Error.Printfln("  %s: %s", e.Field, e.Message)
+	if jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(result)
+	} else {
+		for _, e := range result.Entries {
+			if e.OK {
+				pterm.Success.Printfln("  %s: %s", e.Field, e.Message)
+			} else {
+				pterm.Error.Printfln("  %s: %s", e.Field, e.Message)
+			}
 		}
 	}
 	if !result.Pass {
@@ -160,7 +172,7 @@ Usage:
 
 Flags:
   --no-tui, --plain   Disable the TUI and stream plain-text events
-  --json              Stream events as NDJSON (implies --no-tui)
+  --json              Stream events as NDJSON (implies --no-tui) or print validate output as JSON
   --no-color          Disable colors (also honors NO_COLOR)
   -h, --help          Show this help
   -V, --version       Print version

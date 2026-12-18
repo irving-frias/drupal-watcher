@@ -16,6 +16,7 @@ import (
 	"github.com/irving-frias/drupal-watcher/pkg/core"
 	"github.com/pterm/pterm"
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 )
 
 func nowMs() int64 { return time.Now().UnixMilli() }
@@ -35,6 +36,7 @@ type Config struct {
 	Sites              []string          `json:"sites,omitempty" mapstructure:"sites"`
 	SkipLint           bool              `json:"skipLint,omitempty" mapstructure:"skipLint"`
 	LintCommands       map[string]string `json:"lintCommands,omitempty" mapstructure:"lintCommands"`
+	LintTimeoutMs      int               `json:"lintTimeoutMs,omitempty" mapstructure:"lintTimeoutMs"`
 	PhpCsStandard      string            `json:"phpCsStandard,omitempty" mapstructure:"phpCsStandard"`
 	WatchMode          string            `json:"watchMode,omitempty" mapstructure:"watchMode"`
 	PollInterval       int               `json:"pollInterval,omitempty" mapstructure:"pollInterval"`
@@ -57,6 +59,7 @@ func (c Config) GetPostClearCommands() []string           { return c.PostClearCo
 func (c Config) GetResolvedSites() []core.SiteInfo        { return c.resolvedSites }
 func (c Config) GetSkipLint() bool                        { return c.SkipLint }
 func (c Config) GetLintCommands() map[string]string       { return c.LintCommands }
+func (c Config) GetLintTimeoutMs() int                    { return c.LintTimeoutMs }
 func (c Config) GetWatchMode() string                     { return c.WatchMode }
 func (c Config) GetPollInterval() int                     { return c.PollInterval }
 func (c Config) GetEventBufferSize() int                  { return c.EventBufferSize }
@@ -235,6 +238,8 @@ func (m *Manager) GetDefaultConfig(root string) Config {
 		CommandsPerPattern: commandsPerPattern,
 		DrupalRoot:         &drupalRoot,
 		LintCommands:       defaultLintCommands(),
+		LintTimeoutMs:      30000,
+		WatchMode:          "auto",
 		PollInterval:       2000,
 		EventBufferSize:    500,
 		ShowLogo:           true,
@@ -359,6 +364,7 @@ func bindEnv(v *viper.Viper) {
 		"drupalRoot":      "DRUPAL_WATCHER_DRUPAL_ROOT",
 		"notify":          "DRUPAL_WATCHER_NOTIFY",
 		"skipLint":        "DRUPAL_WATCHER_SKIP_LINT",
+		"lintTimeoutMs":   "DRUPAL_WATCHER_LINT_TIMEOUT_MS",
 		"phpCsStandard":   "DRUPAL_WATCHER_PHP_CS_STANDARD",
 		"watchMode":       "DRUPAL_WATCHER_WATCH_MODE",
 		"pollInterval":    "DRUPAL_WATCHER_POLL_INTERVAL",
@@ -504,6 +510,20 @@ func (m *Manager) ValidateConfig(cfg Config, root string) Config {
 	}
 	if cfg.LintCommands == nil {
 		cfg.LintCommands = def.LintCommands
+	} else {
+		// Deep merge: defaults first, then user overrides. An explicit empty
+		// value disables linting for that extension.
+		merged := make(map[string]string)
+		for k, v := range def.LintCommands {
+			merged[k] = v
+		}
+		for k, v := range cfg.LintCommands {
+			merged[k] = v
+		}
+		cfg.LintCommands = merged
+	}
+	if cfg.LintTimeoutMs <= 0 {
+		cfg.LintTimeoutMs = def.LintTimeoutMs
 	}
 	if cfg.WatchMode == "" {
 		cfg.WatchMode = "auto"
@@ -587,6 +607,31 @@ func (m *Manager) SaveConfig(cfg Config, root string) error {
 	return nil
 }
 
+// yamlConfig mirrors Config with camelCase YAML keys. Encoding with yaml.v3
+// avoids viper lowercasing keys when writing configs/config.yaml.
+type yamlConfig struct {
+	Routes             []string          `yaml:"routes"`
+	Patterns           []string          `yaml:"patterns"`
+	ExcludePatterns    []string          `yaml:"excludePatterns"`
+	Debounce           int               `yaml:"debounce"`
+	DrushCmd           *string           `yaml:"drushCmd"`
+	DrushCommand       string            `yaml:"drushCommand"`
+	DrushArgs          []string          `yaml:"drushArgs"`
+	PostClearCommands  []string          `yaml:"postClearCommands"`
+	CommandsPerPattern map[string]string `yaml:"commandsPerPattern"`
+	DrupalRoot         *string           `yaml:"drupalRoot"`
+	Notify             bool              `yaml:"notify"`
+	Sites              []string          `yaml:"sites"`
+	SkipLint           bool              `yaml:"skipLint"`
+	LintCommands       map[string]string `yaml:"lintCommands"`
+	LintTimeoutMs      int               `yaml:"lintTimeoutMs"`
+	PhpCsStandard      string            `yaml:"phpCsStandard"`
+	WatchMode          string            `yaml:"watchMode"`
+	PollInterval       int               `yaml:"pollInterval"`
+	EventBufferSize    int               `yaml:"eventBufferSize"`
+	ShowLogo           bool              `yaml:"showLogo"`
+}
+
 func (m *Manager) saveYamlConfig(cfg Config, root string) error {
 	r := getRoot(root)
 	yp := m.yamlConfigPath(r)
@@ -594,30 +639,45 @@ func (m *Manager) saveYamlConfig(cfg Config, root string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	v := viper.New()
-	v.Set("routes", cfg.Routes)
-	v.Set("patterns", cfg.Patterns)
-	v.Set("excludePatterns", cfg.ExcludePatterns)
-	v.Set("debounce", cfg.Debounce)
-	v.Set("drushCmd", cfg.DrushCmd)
-	v.Set("drushCommand", cfg.DrushCommand)
-	v.Set("drushArgs", cfg.DrushArgs)
-	v.Set("postClearCommands", cfg.PostClearCommands)
-	v.Set("commandsPerPattern", cfg.CommandsPerPattern)
-	v.Set("drupalRoot", cfg.DrupalRoot)
-	v.Set("notify", cfg.Notify)
-	v.Set("sites", cfg.Sites)
-	v.Set("skipLint", cfg.SkipLint)
-	v.Set("lintCommands", cfg.LintCommands)
-	v.Set("phpCsStandard", cfg.PhpCsStandard)
-	v.Set("watchMode", cfg.WatchMode)
-	v.Set("pollInterval", cfg.PollInterval)
-	v.Set("eventBufferSize", cfg.EventBufferSize)
-	v.Set("showLogo", cfg.ShowLogo)
-	if err := v.WriteConfigAs(yp); err != nil {
+	doc := yamlConfig{
+		Routes:             cfg.Routes,
+		Patterns:           cfg.Patterns,
+		ExcludePatterns:    cfg.ExcludePatterns,
+		Debounce:           cfg.Debounce,
+		DrushCmd:           cfg.DrushCmd,
+		DrushCommand:       cfg.DrushCommand,
+		DrushArgs:          cfg.DrushArgs,
+		PostClearCommands:  cfg.PostClearCommands,
+		CommandsPerPattern: cfg.CommandsPerPattern,
+		DrupalRoot:         cfg.DrupalRoot,
+		Notify:             cfg.Notify,
+		Sites:              cfg.Sites,
+		SkipLint:           cfg.SkipLint,
+		LintCommands:       cfg.LintCommands,
+		LintTimeoutMs:      cfg.LintTimeoutMs,
+		PhpCsStandard:      cfg.PhpCsStandard,
+		WatchMode:          cfg.WatchMode,
+		PollInterval:       cfg.PollInterval,
+		EventBufferSize:    cfg.EventBufferSize,
+		ShowLogo:           cfg.ShowLogo,
+	}
+	if doc.ExcludePatterns == nil {
+		doc.ExcludePatterns = []string{}
+	}
+	if doc.PostClearCommands == nil {
+		doc.PostClearCommands = []string{}
+	}
+	if doc.Sites == nil {
+		doc.Sites = []string{}
+	}
+	if doc.LintCommands == nil {
+		doc.LintCommands = map[string]string{}
+	}
+	out, err := yaml.Marshal(doc)
+	if err != nil {
 		return err
 	}
-	return nil
+	return os.WriteFile(yp, out, 0644)
 }
 
 func (m *Manager) InvalidateConfigCache(root string) {
@@ -625,18 +685,55 @@ func (m *Manager) InvalidateConfigCache(root string) {
 	delete(m.cache, r)
 }
 
-// SaveLogoPreference persists the showLogo toggle to the config file.
+// SaveLogoPreference persists the showLogo toggle to the config file while
+// preserving comments, key casing, and any unknown fields.
 func SaveLogoPreference(root string, show bool) error {
 	r := getRoot(root)
 	m := &Manager{}
 	yp := m.yamlConfigPath(r)
-	v := viper.New()
-	v.SetConfigFile(yp)
-	if err := v.ReadInConfig(); err != nil {
+	data, err := os.ReadFile(yp)
+	if err != nil {
 		return err
 	}
-	v.Set("showLogo", show)
-	return v.WriteConfigAs(yp)
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	if err := setYAMLMappingValue(&doc, "showLogo", &yaml.Node{
+		Kind:  yaml.ScalarNode,
+		Tag:   "!!bool",
+		Value: strconv.FormatBool(show),
+	}); err != nil {
+		return err
+	}
+	out, err := yaml.Marshal(&doc)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(yp, out, 0644)
+}
+
+func setYAMLMappingValue(doc *yaml.Node, key string, value *yaml.Node) error {
+	if doc.Kind == yaml.DocumentNode {
+		if len(doc.Content) == 0 {
+			doc.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
+		}
+		doc = doc.Content[0]
+	}
+	if doc.Kind != yaml.MappingNode {
+		return fmt.Errorf("expected YAML mapping at document root")
+	}
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if strings.EqualFold(doc.Content[i].Value, key) {
+			doc.Content[i+1] = value
+			return nil
+		}
+	}
+	doc.Content = append(doc.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		value,
+	)
+	return nil
 }
 
 // --- PID file ---
