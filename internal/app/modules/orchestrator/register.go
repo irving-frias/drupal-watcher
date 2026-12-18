@@ -102,25 +102,28 @@ func buildLintCheckers(cfg *config.Config, root string) map[string]core.LintChec
 		}
 	}
 
-	phpLike := map[string]bool{".php": true, ".module": true, ".inc": true, ".theme": true, ".install": true, ".profile": true, ".engine": true}
+	phpLike := map[string]bool{
+		".php": true, ".module": true, ".inc": true, ".theme": true,
+		".install": true, ".profile": true, ".engine": true,
+	}
 
-	if phpcsStd != "" {
-		for _, ext := range []string{".css", ".js"} {
-			if _, ok := m[ext]; !ok {
-				m[ext] = adapters.NewPhpCsLintCheckerAtRoot(phpcsStd, root)
-			}
+	// Always lint PHP-like Drupal extensions regardless of the user's pattern
+	// list. Only files matching the watched patterns reach the lint stage.
+	for ext := range phpLike {
+		if _, ok := m[ext]; ok {
+			continue
+		}
+		if phpcsStd != "" {
+			m[ext] = adapters.NewPhpCsLintCheckerAtRoot(phpcsStd, root)
+		} else {
+			m[ext] = adapters.NewPhpLintChecker()
 		}
 	}
 
-	for _, p := range cfg.Patterns {
-		if phpLike[p] {
-			if _, ok := m[p]; !ok {
-				if phpcsStd != "" {
-					m[p] = adapters.NewPhpCsLintCheckerAtRoot(phpcsStd, root)
-				} else {
-					m[p] = adapters.NewPhpLintChecker()
-				}
-			}
+	// Ensure YAML checkers exist for Drupal 8+ config files.
+	for _, ext := range []string{".yml", ".yaml"} {
+		if _, ok := m[ext]; !ok {
+			m[ext] = adapters.NewYamlLintChecker()
 		}
 	}
 

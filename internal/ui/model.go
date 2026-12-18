@@ -6,13 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/irving-frias/drupal-watcher/internal/training"
 	"github.com/irving-frias/drupal-watcher/internal/utils"
 	"github.com/irving-frias/drupal-watcher/internal/xdebug"
@@ -57,21 +58,33 @@ func writeStarDismissed(root string) {
 const eventBufferSize = 100
 const maxHistory = 100
 const sparklineSize = 20
+const logoThresholdWidth = 60
+
+// Event kinds used for filtering the event log.
+const (
+	kindChange = "change"
+	kindClear  = "clear"
+	kindError  = "error"
+	kindSystem = "system"
+)
 
 type eventLine struct {
 	Timestamp string
 	Content   string
 	Style     lipgloss.Style
 	Count     int
+	Kind      string
+	Site      string
+	File      string
 }
 
 type statusLine struct {
-	PID        int
-	Uptime     string
-	Changes    int64
-	Clears     int64
-	AllocMB    float64
-	Running    bool
+	PID     int
+	Uptime  string
+	Changes int64
+	Clears  int64
+	AllocMB float64
+	Running bool
 }
 
 type EngineInfo interface {
@@ -80,7 +93,7 @@ type EngineInfo interface {
 }
 
 type Model struct {
-	eventChan <-chan core.EngineEvent
+	eventChan  <-chan core.EngineEvent
 	engineInfo EngineInfo
 
 	status   statusLine
@@ -89,6 +102,7 @@ type Model struct {
 	viewport viewport.Model
 	input    textinput.Model
 	width    int
+	height   int
 
 	history    []string
 	historyIdx int
@@ -96,7 +110,15 @@ type Model struct {
 	autoScroll bool
 
 	siteFilter string
+	extFilter  string
+	typeFilter string
 	siteClears map[string]int64
+
+	logPaused    bool
+	pausedEvents int
+	errorCount   int
+	lastError    string
+	lastClearMs  int64
 
 	showHelp      bool
 	showStar      bool
@@ -107,8 +129,8 @@ type Model struct {
 	completions   []string
 	completionIdx int
 
-	fsCompletions  []string
-	fsCompleteIdx  int
+	fsCompletions []string
+	fsCompleteIdx int
 
 	filterPanelOpen bool
 	filterInput     textinput.Model
@@ -128,7 +150,7 @@ func NewModel(eventChan <-chan core.EngineEvent, info EngineInfo, root string, s
 	ti.Placeholder = "type help to see commands"
 	ti.Focus()
 	ti.CharLimit = 256
-	ti.Width = 50
+	ti.SetWidth(50)
 
 	xd := xdebug.Detect()
 	xdMsg := ""
@@ -139,17 +161,17 @@ func NewModel(eventChan <-chan core.EngineEvent, info EngineInfo, root string, s
 	fi := textinput.New()
 	fi.Placeholder = "type to filter extensions (e.g. .php, .twig)..."
 	fi.CharLimit = 100
-	fi.Width = 30
+	fi.SetWidth(30)
 
 	return &Model{
 		eventChan:    eventChan,
 		engineInfo:   info,
 		events:       make([]eventLine, 0, eventBufferSize),
 		eventCap:     eventBufferSize,
-		viewport:     viewport.New(78, 10),
+		viewport:     viewport.New(viewport.WithWidth(78), viewport.WithHeight(10)),
 		input:        ti,
 		width:        80,
-		historyIdx:  -1,
+		historyIdx:   -1,
 		autoScroll:   true,
 		showStar:     !isStarDismissed(root),
 		xdebugActive: xd,
@@ -196,7 +218,21 @@ func listenForEvents(eventChan <-chan core.EngineEvent) tea.Cmd {
 	}
 }
 
+// pushEvent appends an engine event to the log unless the log is paused.
 func (m *Model) pushEvent(line eventLine) {
+	if m.logPaused {
+		m.pausedEvents++
+		return
+	}
+	m.appendEvent(line)
+}
+
+// pushLocal appends a UI/system message to the log regardless of pause state.
+func (m *Model) pushLocal(line eventLine) {
+	m.appendEvent(line)
+}
+
+func (m *Model) appendEvent(line eventLine) {
 	if len(m.events) > 0 {
 		last := &m.events[len(m.events)-1]
 		if last.Content == line.Content {
@@ -204,11 +240,54 @@ func (m *Model) pushEvent(line eventLine) {
 			return
 		}
 	}
+	if line.Kind == "" {
+		line.Kind = kindSystem
+	}
 	line.Count = 1
 	m.events = append(m.events, line)
 	if len(m.events) > m.eventCap {
 		m.events = m.events[1:]
 	}
+}
+
+func normalizeExt(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return ""
+	}
+	if !strings.HasPrefix(v, ".") {
+		v = "." + v
+	}
+	return v
+}
+
+func (m *Model) hasActiveFilters() bool {
+	return m.siteFilter != "" || m.extFilter != "" || m.typeFilter != ""
+}
+
+func (m *Model) clearFilters() {
+	m.siteFilter = ""
+	m.extFilter = ""
+	m.typeFilter = ""
+}
+
+func (m *Model) matchesFilters(e eventLine) bool {
+	if m.siteFilter != "" {
+		if e.Site != m.siteFilter && !strings.Contains(e.Content, "["+m.siteFilter+"]") {
+			return false
+		}
+	}
+	if m.extFilter != "" {
+		if e.File == "" || !strings.HasSuffix(strings.ToLower(e.File), m.extFilter) {
+			return false
+		}
+	}
+	if m.typeFilter != "" {
+		if e.Kind != m.typeFilter {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Model) addToHistory(cmd string) {
@@ -221,7 +300,10 @@ func (m *Model) addToHistory(cmd string) {
 	}
 }
 
-var commands = []string{"status", "stats", "filter", "star", "dismiss", "help", "stop", "quit", "exit", "powermode"}
+var commands = []string{
+	"status", "stats", "filter", "clear", "copy", "pause", "resume",
+	"twig:debug", "logo", "powermode", "star", "dismiss", "help", "stop", "quit", "exit",
+}
 
 func (m *Model) updateStatus() {
 	uptime := time.Since(m.engineInfo.StartTime())

@@ -3,14 +3,17 @@ package drush
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gen2brain/beeep"
+	"github.com/irving-frias/drupal-watcher/internal/drupal"
 )
 
 var (
@@ -43,6 +46,12 @@ func GetCmd(cfg DrushConfig) string {
 	return getCmd(cfg, "")
 }
 
+// GetCmdForDir resolves drush using an explicit working directory. Prefer this
+// over GetCmd when the project root may differ from the process working dir.
+func GetCmdForDir(cfg DrushConfig, dir string) string {
+	return getCmd(cfg, dir)
+}
+
 func getCmd(cfg DrushConfig, dir string) string {
 	if cfg != nil {
 		if d := cfg.GetDrushCmd(); d != nil && *d != "" {
@@ -64,10 +73,21 @@ func getCmd(cfg DrushConfig, dir string) string {
 		return cached
 	}
 
-	resolved := "drush"
-	if path, err := exec.LookPath("drush"); err == nil {
-		resolved = path
-	} else {
+	// 1. DDEV/Lando projects run drush inside the project container.
+	resolved := ""
+	detectDir := dir
+	if detectDir == "" && cfg != nil && cfg.GetDrupalRoot() != nil {
+		detectDir = *cfg.GetDrupalRoot()
+	}
+	if detectDir == "" {
+		detectDir = "."
+	}
+	if runner := drupal.DetectRunner(detectDir); runner != "" {
+		resolved = drupal.DefaultDrushBase(runner)
+	}
+
+	// 2. Project-local vendor/bin/drush takes precedence over a global binary.
+	if resolved == "" {
 		for _, root := range commandRoots(cfg, dir) {
 			for _, candidate := range []string{
 				filepath.Join(root, "vendor", "bin", "drush"),
@@ -78,9 +98,18 @@ func getCmd(cfg DrushConfig, dir string) string {
 					break
 				}
 			}
-			if resolved != "drush" {
+			if resolved != "" {
 				break
 			}
+		}
+	}
+
+	// 3. Fall back to PATH, then to the plain "drush" name.
+	if resolved == "" {
+		if path, err := exec.LookPath("drush"); err == nil {
+			resolved = path
+		} else {
+			resolved = "drush"
 		}
 	}
 	cachedCmds[cacheKey] = resolved
@@ -210,12 +239,33 @@ func RunCacheClearsContext(ctx context.Context, cfg DrushConfig, commands []stri
 	var result DrushResult
 	drushArgs := cfg.GetDrushArgs()
 	if hasCR {
-		result = RunContext(ctx, drushBase, append(drushArgs, "cr"), dir)
+		result = RunContext(ctx, drushBase, append(append([]string(nil), drushArgs...), "cr"), dir)
 	} else if len(ccTypes) > 0 {
-		ccArgs := append(drushArgs, "cc", strings.Join(ccTypes, ","))
+		ccArgs := append(append([]string(nil), drushArgs...), "cc", strings.Join(ccTypes, ","))
 		result = RunContext(ctx, drushBase, ccArgs, dir)
+		// Cache bin names change across Drupal/Drush versions. If a granular
+		// clear fails, retry once with a full cache rebuild.
+		if result.ExitCode != 0 {
+			crArgs := append(append([]string(nil), drushArgs...), "cr")
+			if fallback := RunContext(ctx, drushBase, crArgs, dir); fallback.ExitCode == 0 {
+				result = fallback
+			}
+		}
 	} else {
 		return DrushResult{ExitCode: 0}
+	}
+
+	if result.ExitCode == 0 {
+		if pc, ok := cfg.(postClearConfig); ok {
+			if postErr := runPostClearCommands(ctx, pc.GetPostClearCommands(), dir); postErr != "" {
+				result.ExitCode = 1
+				msg := strings.TrimSpace(result.Stderr)
+				if msg != "" {
+					msg += "\n"
+				}
+				result.Stderr = msg + postErr
+			}
+		}
 	}
 
 	if cfg != nil && cfg.GetNotify() && result.ExitCode == 0 {
@@ -227,6 +277,39 @@ func RunCacheClearsContext(ctx context.Context, cfg DrushConfig, commands []stri
 	}
 
 	return result
+}
+
+type postClearConfig interface {
+	GetPostClearCommands() []string
+}
+
+// runPostClearCommands executes user-configured shell commands after a
+// successful cache clear. It returns a combined error message, if any.
+func runPostClearCommands(ctx context.Context, commands []string, dir string) string {
+	var failures []string
+	for _, raw := range commands {
+		cmdStr := strings.TrimSpace(raw)
+		if cmdStr == "" {
+			continue
+		}
+		var cmd *exec.Cmd
+		if runtime.GOOS == "windows" {
+			cmd = exec.CommandContext(ctx, "cmd", "/C", cmdStr)
+		} else {
+			cmd = exec.CommandContext(ctx, "sh", "-c", cmdStr)
+		}
+		if dir != "" {
+			cmd.Dir = dir
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			msg := strings.TrimSpace(string(out))
+			if msg == "" {
+				msg = err.Error()
+			}
+			failures = append(failures, fmt.Sprintf("postClearCommand %q failed: %s", cmdStr, msg))
+		}
+	}
+	return strings.Join(failures, "\n")
 }
 
 func NotifyOS(title, message string) {

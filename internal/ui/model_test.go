@@ -1,0 +1,207 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/irving-frias/drupal-watcher/pkg/core"
+)
+
+type fakeEngineInfo struct{}
+
+func (f *fakeEngineInfo) Stats() (int64, int64) { return 0, 0 }
+func (f *fakeEngineInfo) StartTime() time.Time  { return time.Time{} }
+
+func newTestModel(showLogo bool) *Model {
+	return NewModel(make(chan core.EngineEvent), &fakeEngineInfo{}, ".", showLogo)
+}
+
+func TestMatchesFilters(t *testing.T) {
+	m := &Model{}
+	ev := eventLine{Kind: kindChange, File: "web/modules/custom/foo/foo.module"}
+	if !m.matchesFilters(ev) {
+		t.Fatal("expected event to match with no filters")
+	}
+
+	m.extFilter = ".module"
+	if !m.matchesFilters(ev) {
+		t.Fatal("expected .module filter to match")
+	}
+	m.extFilter = ".twig"
+	if m.matchesFilters(ev) {
+		t.Fatal("expected .twig filter not to match")
+	}
+	m.extFilter = ""
+
+	m.typeFilter = kindChange
+	if !m.matchesFilters(ev) {
+		t.Fatal("expected change filter to match")
+	}
+	m.typeFilter = kindError
+	if m.matchesFilters(ev) {
+		t.Fatal("expected error filter not to match change event")
+	}
+	m.typeFilter = ""
+
+	clearEv := eventLine{Kind: kindClear, Site: "site1", Content: "drush cc plugin [site1]"}
+	m.siteFilter = "site1"
+	if !m.matchesFilters(clearEv) {
+		t.Fatal("expected site1 filter to match")
+	}
+	m.siteFilter = "site2"
+	if m.matchesFilters(clearEv) {
+		t.Fatal("expected site2 filter not to match")
+	}
+}
+
+func TestNormalizeExt(t *testing.T) {
+	cases := map[string]string{
+		"":             "",
+		"twig":         ".twig",
+		".TWIG":        ".twig",
+		" .html.twig ": ".html.twig",
+	}
+	for in, want := range cases {
+		if got := normalizeExt(in); got != want {
+			t.Errorf("normalizeExt(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestPushEventRespectsPause(t *testing.T) {
+	m := &Model{logPaused: true, eventCap: eventBufferSize}
+	m.pushEvent(eventLine{Content: "engine event", Kind: kindChange})
+	if len(m.events) != 0 || m.pausedEvents != 1 {
+		t.Fatalf("expected event to be held while paused, got %d events, %d pending", len(m.events), m.pausedEvents)
+	}
+	m.pushLocal(eventLine{Content: "local message"})
+	if len(m.events) != 1 {
+		t.Fatalf("expected local message to bypass pause, got %d events", len(m.events))
+	}
+	m.toggleLogPause()
+	if m.logPaused {
+		t.Fatal("expected resume to unpause")
+	}
+	if m.pausedEvents != 0 {
+		t.Fatalf("expected paused counter reset, got %d", m.pausedEvents)
+	}
+}
+
+func TestApplyFilterCommand(t *testing.T) {
+	m := &Model{}
+
+	m.applyFilterCommand([]string{"filter", "ext", "twig"})
+	if m.extFilter != ".twig" {
+		t.Fatalf("expected ext filter .twig, got %q", m.extFilter)
+	}
+	m.applyFilterCommand([]string{"filter", "type", "error"})
+	if m.typeFilter != kindError {
+		t.Fatalf("expected type filter error, got %q", m.typeFilter)
+	}
+	m.applyFilterCommand([]string{"filter", "site", "site1"})
+	if m.siteFilter != "site1" {
+		t.Fatalf("expected site filter site1, got %q", m.siteFilter)
+	}
+	m.applyFilterCommand([]string{"filter", "clear"})
+	if m.hasActiveFilters() {
+		t.Fatal("expected all filters cleared")
+	}
+	m.applyFilterCommand([]string{"filter", "site2"})
+	if m.siteFilter != "site2" {
+		t.Fatalf("expected legacy shorthand site filter, got %q", m.siteFilter)
+	}
+	m.applyFilterCommand([]string{"filter"})
+	if m.siteFilter != "" {
+		t.Fatal("expected bare filter command to clear filters")
+	}
+}
+
+func TestRecalcLayoutHidesLogoOnNarrowTerminal(t *testing.T) {
+	m := newTestModel(true)
+	m.width, m.height = 50, 30
+	m.recalcLayout()
+	if m.logoW != 0 {
+		t.Fatalf("expected logo hidden below %d cols, got width %d", logoThresholdWidth, m.logoW)
+	}
+
+	m.width, m.height = 100, 30
+	m.recalcLayout()
+	if m.logoW != logoPanelWidth {
+		t.Fatalf("expected logo panel width %d, got %d", logoPanelWidth, m.logoW)
+	}
+}
+
+func TestTwigDebugInvalidArguments(t *testing.T) {
+	m := newTestModel(false)
+	if cmd := m.executeCommand("twig:debug"); cmd != nil {
+		t.Fatal("expected no command for missing mode")
+	}
+	if len(m.events) == 0 || !strings.Contains(m.events[len(m.events)-1].Content, "Usage: twig:debug on|off") {
+		t.Fatalf("expected usage message, got %+v", m.events)
+	}
+
+	if cmd := m.executeCommand("twig:debug maybe"); cmd != nil {
+		t.Fatal("expected no command for invalid mode")
+	}
+	if !strings.Contains(m.events[len(m.events)-1].Content, "Unknown twig:debug mode") {
+		t.Fatalf("expected invalid mode message, got %+v", m.events[len(m.events)-1])
+	}
+}
+
+func TestTwigDebugRunsDrush(t *testing.T) {
+	tmp := t.TempDir()
+	argsFile := filepath.Join(tmp, "args.txt")
+	script := filepath.Join(tmp, "fake-drush")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\" > "+argsFile+"\necho \"Twig debug enabled\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	configDir := filepath.Join(tmp, "configs")
+	if err := os.MkdirAll(configDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := "drushCmd: " + script + "\ndrushArgs: []\ndrupalRoot: \".\"\n"
+	if err := os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte(cfgYAML), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewModel(make(chan core.EngineEvent), &fakeEngineInfo{}, tmp, false)
+	cmd := m.executeCommand("twig:debug on")
+	if cmd == nil {
+		t.Fatal("expected twig:debug to return a command")
+	}
+	msg := cmd()
+	if _, ok := msg.(twigDebugResultMsg); !ok {
+		t.Fatalf("expected twigDebugResultMsg, got %T", msg)
+	}
+	_, _ = m.Update(msg)
+
+	gotArgs, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("expected fake drush to run: %v", err)
+	}
+	if strings.TrimSpace(string(gotArgs)) != "twig:debug on" {
+		t.Fatalf("expected args 'twig:debug on', got %q", strings.TrimSpace(string(gotArgs)))
+	}
+	last := m.events[len(m.events)-1]
+	if !strings.Contains(last.Content, "Twig debug enabled") {
+		t.Fatalf("expected success message, got %q", last.Content)
+	}
+}
+
+func TestTypingShortcutsOnlyWhenInputEmpty(t *testing.T) {
+	m := newTestModel(false)
+	m.input.SetValue("x")
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	if m.input.Value() != "xr" {
+		t.Fatalf("expected 'r' typed into input, got %q", m.input.Value())
+	}
+	m.input.SetValue("")
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	if !m.logPaused {
+		t.Fatal("expected 'p' with empty input to pause log")
+	}
+}

@@ -16,18 +16,46 @@ import (
 	uimod "github.com/irving-frias/drupal-watcher/internal/app/modules/ui"
 	"github.com/irving-frias/drupal-watcher/internal/config"
 	"github.com/irving-frias/drupal-watcher/internal/health"
+	"github.com/irving-frias/drupal-watcher/internal/utils"
 	"github.com/irving-frias/drupal-watcher/internal/validate"
 	"github.com/pterm/pterm"
 )
 
 func main() {
 	args := os.Args[1:]
-	if len(args) > 0 {
-		arg := args[0]
+
+	headless := false
+	jsonOut := false
+	noColor := os.Getenv("NO_COLOR") != ""
+	if os.Getenv("TERM") == "dumb" {
+		headless = true
+	}
+
+	var positional []string
+	for _, a := range args {
+		switch a {
+		case "--no-tui", "--plain":
+			headless = true
+		case "--json":
+			headless = true
+			jsonOut = true
+		case "--no-color":
+			noColor = true
+		default:
+			positional = append(positional, a)
+		}
+	}
+	if noColor {
+		os.Setenv("NO_COLOR", "1")
+	}
+	utils.SetColorsEnabled(!noColor)
+
+	if len(positional) > 0 {
+		arg := positional[0]
 		if arg == "validate" {
 			root := "."
-			if len(args) > 1 {
-				root = args[1]
+			if len(positional) > 1 {
+				root = positional[1]
 			}
 			runValidate(root)
 			return
@@ -42,9 +70,14 @@ func main() {
 		}
 	}
 
+	// Automatically fall back to headless output when stdout is not a terminal.
+	if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice == 0 {
+		headless = true
+	}
+
 	root := "."
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") && !isCommand(args[0]) {
-		root = args[0]
+	if len(positional) > 0 && !strings.HasPrefix(positional[0], "-") && !isCommand(positional[0]) {
+		root = positional[0]
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -86,8 +119,12 @@ func main() {
 		cancel()
 	}()
 
-	// Start TUI (blocks until quit).
-	err = uimod.Run(ctx, i)
+	// Start TUI or headless output (blocks until quit).
+	if headless {
+		err = uimod.RunHeadless(ctx, i, jsonOut)
+	} else {
+		err = uimod.Run(ctx, i)
+	}
 	cancel()
 	if err != nil && err != context.Canceled {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -121,5 +158,12 @@ Usage:
   drupal-watcher version         Print version
   drupal-watcher help            Show this help
 
-The TUI opens automatically. Press Ctrl+C or Ctrl+D to quit.`)
+Flags:
+  --no-tui, --plain   Disable the TUI and stream plain-text events
+  --json              Stream events as NDJSON (implies --no-tui)
+  --no-color          Disable colors (also honors NO_COLOR)
+  -h, --help          Show this help
+  -V, --version       Print version
+
+The TUI opens automatically on interactive terminals. Press Ctrl+C or Ctrl+D to quit.`)
 }

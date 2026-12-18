@@ -3,6 +3,7 @@ package ui
 import (
 	"time"
 
+	"github.com/irving-frias/drupal-watcher/internal/drush"
 	"github.com/irving-frias/drupal-watcher/pkg/core"
 )
 
@@ -17,3 +18,9 @@ type fsCompleteMsg struct {
 }
 
 type powerPulseMsg struct{}
+
+type twigDebugResultMsg struct {
+	mode   string
+	result drush.DrushResult
+	err    error
+}

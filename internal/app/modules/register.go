@@ -29,7 +29,11 @@ func RegisterConfig(root string) func(i do.Injector) error {
 
 		dr := workDir
 		if cfg.DrupalRoot != nil {
-			dr = filepath.Join(workDir, *cfg.DrupalRoot)
+			if filepath.IsAbs(*cfg.DrupalRoot) {
+				dr = *cfg.DrupalRoot
+			} else {
+				dr = filepath.Join(workDir, *cfg.DrupalRoot)
+			}
 		}
 		do.ProvideValue(i, app.DrupalRoot(dr))
 

@@ -2,12 +2,13 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"math/rand"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 type PowerLevel int
@@ -20,16 +21,16 @@ const (
 )
 
 const (
-	comboTimeout    = 3 * time.Second
-	comboWindow     = 2 * time.Second
-	energyDecay     = 0.96
-	maxParticles    = 50
-	pulseDuration   = 6
+	comboTimeout     = 3 * time.Second
+	comboWindow      = 2 * time.Second
+	energyDecay      = 0.96
+	maxParticles     = 50
+	pulseDuration    = 6
 	maxCoolingFrames = 30
 )
 
 var sparkChars = []string{"✦", "✧", "⚡", "★", "♦"}
-var fireChars  = []string{"🔥", "💥", "⚡"}
+var fireChars = []string{"🔥", "💥", "⚡"}
 var smokeChars = []string{"·", "‧", "∘", "°", "≈"}
 
 type ParticleType int
@@ -357,7 +358,7 @@ func (pm *PowerMode) tickParticles() {
 	pm.particles = alive
 }
 
-func (pm *PowerMode) BorderColor() lipgloss.Color {
+func (pm *PowerMode) BorderColor() color.Color {
 	if pm.skullTimer > 0 {
 		if pm.skullTimer%2 == 0 {
 			return lipgloss.Color("255")

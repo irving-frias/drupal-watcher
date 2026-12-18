@@ -310,6 +310,112 @@ func TestRouteNormalization(t *testing.T) {
 	}
 }
 
+func TestGetDefaultConfigModernPatterns(t *testing.T) {
+	m := config.NewManager()
+	cfg := m.GetDefaultConfig(t.TempDir())
+	if cfg.DrushCommand != "cr" {
+		t.Fatalf("expected cr default, got %q", cfg.DrushCommand)
+	}
+	for _, key := range []string{".install", ".profile", ".engine", ".libraries.yml"} {
+		if _, ok := cfg.CommandsPerPattern[key]; !ok {
+			t.Errorf("expected default command for %s", key)
+		}
+	}
+	if _, ok := cfg.LintCommands[".install"]; !ok {
+		t.Error("expected .install lint command")
+	}
+}
+
+func TestGetDefaultConfigDrupal7(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "includes"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "includes", "bootstrap.inc"), []byte("define('VERSION', '7.103');"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "index.php"), []byte("<?php"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := config.NewManager()
+	cfg := m.GetDefaultConfig(tmp)
+	if cfg.DrushCommand != "cc all" {
+		t.Fatalf("expected cc all for Drupal 7, got %q", cfg.DrushCommand)
+	}
+	if len(cfg.Routes) == 0 || cfg.Routes[0] != "sites/all/modules/custom" {
+		t.Fatalf("expected Drupal 7 route, got %v", cfg.Routes)
+	}
+	if cfg.CommandsPerPattern[".module"] != "cc registry" {
+		t.Fatalf("expected cc registry for Drupal 7 .module, got %q", cfg.CommandsPerPattern[".module"])
+	}
+}
+
+func TestGetDefaultConfigIncludesRecipesRoute(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "web", "core"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmp, "web", "recipes"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	m := config.NewManager()
+	cfg := m.GetDefaultConfig(tmp)
+	if !containsString(cfg.Routes, "web/recipes") {
+		t.Fatalf("expected web/recipes route, got %v", cfg.Routes)
+	}
+}
+
+func TestGetDefaultConfigIncludesProjectRecipesRoute(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "recipes"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	m := config.NewManager()
+	cfg := m.GetDefaultConfig(tmp)
+	if !containsString(cfg.Routes, "recipes") {
+		t.Fatalf("expected recipes route, got %v", cfg.Routes)
+	}
+}
+
+func TestValidateConfigAppendsRecipesRoute(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "recipes"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	m := config.NewManager()
+	cfg := m.ValidateConfig(config.Config{Routes: []string{"web/modules/custom"}}, tmp)
+	if !containsString(cfg.Routes, "recipes") {
+		t.Fatalf("expected recipes route to be appended, got %v", cfg.Routes)
+	}
+}
+
+func TestGetDefaultConfigDrupal7HasNoRecipesRoute(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "includes"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmp, "recipes"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "includes", "bootstrap.inc"), []byte("define('VERSION', '7.103');"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := config.NewManager()
+	cfg := m.GetDefaultConfig(tmp)
+	if containsString(cfg.Routes, "recipes") {
+		t.Fatalf("expected no recipes route for Drupal 7, got %v", cfg.Routes)
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
 func TestGetPidFile(t *testing.T) {
 	path := config.GetPidFile("/test/root")
 	if !filepath.IsAbs(path) {

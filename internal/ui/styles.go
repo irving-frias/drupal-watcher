@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/charmbracelet/lipgloss"
+import "charm.land/lipgloss/v2"
 
 var (
 	bold = lipgloss.NewStyle().Bold(true)
@@ -25,8 +25,6 @@ var (
 			BorderForeground(lipgloss.Color("214")).
 			Padding(0, 1).
 			Foreground(lipgloss.Color("196"))
-
-
 
 	cmdStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).

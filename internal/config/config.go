@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/irving-frias/drupal-watcher/internal/drupal"
 	"github.com/irving-frias/drupal-watcher/internal/utils"
 	"github.com/irving-frias/drupal-watcher/pkg/core"
 	"github.com/pterm/pterm"
@@ -205,38 +206,148 @@ func (m *Manager) GetDefaultConfig(root string) Config {
 	if d := m.DetectDrupalRoot(root); d != nil {
 		drupalRoot = *d
 	}
+
+	profile := drupal.Detect(getRoot(root))
+	patterns := append([]string(nil), utils.DefaultPatterns...)
+	routes := []string{
+		filepath.ToSlash(filepath.Join(drupalRoot, "modules/custom")),
+		filepath.ToSlash(filepath.Join(drupalRoot, "themes/custom")),
+	}
+	commandsPerPattern := defaultCommandsModern()
+	drushCommand := "cr"
+
+	if profile.Major == 7 {
+		patterns = defaultPatternsD7()
+		commandsPerPattern = defaultCommandsD7()
+		drushCommand = "cc all"
+		routes = defaultRoutesD7(root, drupalRoot)
+	} else if route := recipesRoute(root, drupalRoot); route != "" {
+		routes = append(routes, route)
+	}
+
 	return Config{
-		Routes:       []string{drupalRoot + "/modules/custom", drupalRoot + "/themes/custom"},
-		Patterns:     utils.DefaultPatterns,
-		Debounce:     800,
-		DrushCmd:     nil,
-		DrushCommand: "cr",
-		DrushArgs:    []string{"--quiet", "--no-ansi"},
-		CommandsPerPattern: map[string]string{
-			".html.twig":       "cc render",
-			".twig":            "cc render",
-			".theme":           "cc theme-registry",
-			".module":          "cc plugin",
-			".inc":             "cc plugin",
-			".php":             "cc plugin",
-			".yml":             "cc plugin",
-			".info.yml":        "cr",
-			".services.yml":    "cr",
-			".routing.yml":     "cr",
-			".permissions.yml": "cr",
-			".links.menu.yml":  "cr",
-			".css":             "cc css-js",
-			".js":              "cc css-js",
-		},
-		DrupalRoot: &drupalRoot,
-		LintCommands: map[string]string{
-			".php":  "php -l",
-			".yml":  "yaml",
-			".yaml": "yaml",
-		},
-		PollInterval:    2000,
-		EventBufferSize: 500,
-		ShowLogo:        true,
+		Routes:             routes,
+		Patterns:           patterns,
+		Debounce:           800,
+		DrushCmd:           nil,
+		DrushCommand:       drushCommand,
+		DrushArgs:          []string{"--quiet", "--no-ansi"},
+		CommandsPerPattern: commandsPerPattern,
+		DrupalRoot:         &drupalRoot,
+		LintCommands:       defaultLintCommands(),
+		PollInterval:       2000,
+		EventBufferSize:    500,
+		ShowLogo:           true,
+	}
+}
+
+func defaultLintCommands() map[string]string {
+	return map[string]string{
+		".php":     "php -l",
+		".module":  "php -l",
+		".install": "php -l",
+		".theme":   "php -l",
+		".inc":     "php -l",
+		".profile": "php -l",
+		".engine":  "php -l",
+		".yml":     "yaml",
+		".yaml":    "yaml",
+	}
+}
+
+func defaultCommandsModern() map[string]string {
+	return map[string]string{
+		".html.twig":       "cc render",
+		".twig":            "cc render",
+		".theme":           "cc theme-registry",
+		".module":          "cc plugin",
+		".install":         "cc plugin",
+		".profile":         "cc plugin",
+		".engine":          "cc plugin",
+		".inc":             "cc plugin",
+		".php":             "cc plugin",
+		".yml":             "cc plugin",
+		".info.yml":        "cr",
+		".services.yml":    "cr",
+		".routing.yml":     "cr",
+		".permissions.yml": "cr",
+		".links.menu.yml":  "cr",
+		".libraries.yml":   "cr",
+		".breakpoints.yml": "cr",
+		".recipe.yml":      "cr",
+		".css":             "cc css-js",
+		".js":              "cc css-js",
+	}
+}
+
+func defaultPatternsD7() []string {
+	return []string{
+		".tpl.php", ".php", ".module", ".inc", ".install", ".theme", ".info",
+		".css", ".js",
+	}
+}
+
+func defaultCommandsD7() map[string]string {
+	return map[string]string{
+		".tpl.php": "cc theme-registry",
+		".theme":   "cc theme-registry",
+		".php":     "cc registry",
+		".module":  "cc registry",
+		".inc":     "cc registry",
+		".install": "cc registry",
+		".info":    "cc registry",
+		".css":     "cc css-js",
+		".js":      "cc css-js",
+	}
+}
+
+// recipesRoute returns the route for a project's recipes directory when it
+// exists under the Drupal docroot or the project root.
+func recipesRoute(root, drupalRoot string) string {
+	base := getRoot(root)
+	if abs, err := filepath.Abs(base); err == nil {
+		base = abs
+	}
+	dr := drupalRoot
+	if dr == "" {
+		dr = base
+	} else if !filepath.IsAbs(dr) {
+		dr = filepath.Join(base, dr)
+	}
+	candidates := []string{
+		filepath.Join(dr, "recipes"),
+		filepath.Join(base, "recipes"),
+	}
+	for _, cand := range candidates {
+		if info, err := os.Stat(cand); err != nil || !info.IsDir() {
+			continue
+		}
+		if rel, err := filepath.Rel(base, cand); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
+		return filepath.ToSlash(cand)
+	}
+	return ""
+}
+
+// defaultRoutesD7 returns Drupal 7 module/theme routes. When the project root
+// is itself the Drupal root, routes stay relative to the project.
+func defaultRoutesD7(root, drupalRoot string) []string {
+	base := getRoot(root)
+	same := false
+	if absBase, err := filepath.Abs(base); err == nil {
+		if absDr, err2 := filepath.Abs(drupalRoot); err2 == nil {
+			same = absBase == absDr
+		} else if absDr, err2 := filepath.Abs(filepath.Join(base, drupalRoot)); err2 == nil {
+			same = absBase == absDr
+		}
+	}
+	if same || filepath.IsAbs(drupalRoot) {
+		return []string{"sites/all/modules/custom", "sites/all/themes/custom"}
+	}
+	return []string{
+		filepath.ToSlash(filepath.Join(drupalRoot, "sites/all/modules/custom")),
+		filepath.ToSlash(filepath.Join(drupalRoot, "sites/all/themes/custom")),
 	}
 }
 
@@ -402,6 +513,20 @@ func (m *Manager) ValidateConfig(cfg Config, root string) Config {
 	}
 	if cfg.EventBufferSize <= 0 {
 		cfg.EventBufferSize = def.EventBufferSize
+	}
+	if cfg.DrupalRoot != nil && drupal.Detect(getRoot(root)).Major != 7 {
+		if route := recipesRoute(root, *cfg.DrupalRoot); route != "" {
+			found := false
+			for _, r := range cfg.Routes {
+				if filepath.ToSlash(strings.TrimRight(filepath.Clean(r), "/")) == route {
+					found = true
+					break
+				}
+			}
+			if !found {
+				cfg.Routes = append(cfg.Routes, route)
+			}
+		}
 	}
 	// Normalize routes
 	for i, r := range cfg.Routes {

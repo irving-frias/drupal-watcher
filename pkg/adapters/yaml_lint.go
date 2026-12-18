@@ -31,5 +31,8 @@ func (c *YamlLintChecker) LintContext(ctx context.Context, filePath string) *cor
 	if err := yaml.Unmarshal(data, &out); err != nil {
 		return &core.LintResult{File: filePath, Error: fmt.Sprintf("yaml: %v", err)}
 	}
+	if msg := validateDrupalYamlSchema(filePath, data); msg != "" {
+		return &core.LintResult{File: filePath, Error: fmt.Sprintf("yaml schema: %s", msg)}
+	}
 	return nil
 }

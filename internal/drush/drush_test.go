@@ -319,3 +319,54 @@ func TestRunCacheClearsCRoverridesCC(t *testing.T) {
 		t.Errorf("expected cr to override cc, got: %s", result.Stdout)
 	}
 }
+
+func writeFakeDrush(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fake-drush")
+	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRunCacheClearsFallsBackToCRWhenCCTypesUnsupported(t *testing.T) {
+	ResetCmdCache()
+	t.Cleanup(ResetCmdCache)
+
+	cmd := writeFakeDrush(t, "#!/bin/sh\necho \"args:$@\"\nif [ \"$1\" = \"cc\" ]; then\n  echo \"unknown cache type\" >&2\n  exit 1\nfi\nexit 0\n")
+	cfg := mockDrushConfig{cmd: &cmd}
+	result := RunCacheClears(cfg, []string{"cc theme-registry"})
+	if result.ExitCode != 0 {
+		t.Fatalf("expected fallback cr to succeed, got exit %d: %s", result.ExitCode, result.Stderr)
+	}
+	if !strings.Contains(result.Stdout, "args:cr") {
+		t.Fatalf("expected cr fallback invocation, got: %s", result.Stdout)
+	}
+}
+
+type postClearMockConfig struct {
+	mockDrushConfig
+	postClear []string
+}
+
+func (m postClearMockConfig) GetPostClearCommands() []string { return m.postClear }
+
+func TestPostClearCommandsRunAfterSuccess(t *testing.T) {
+	ResetCmdCache()
+	t.Cleanup(ResetCmdCache)
+
+	marker := filepath.Join(t.TempDir(), "post-clear-ran")
+	cfg := postClearMockConfig{
+		mockDrushConfig: mockDrushConfig{cmd: strPtr("echo")},
+		postClear:       []string{"touch " + marker},
+	}
+	result := RunCacheClears(cfg, []string{"cr"})
+	if result.ExitCode != 0 {
+		t.Fatalf("expected success, got exit %d: %s", result.ExitCode, result.Stderr)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("expected post-clear command to run: %v", err)
+	}
+}
+
+func strPtr(s string) *string { return &s }

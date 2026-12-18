@@ -1,14 +1,18 @@
 package validate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/irving-frias/drupal-watcher/internal/config"
+	"github.com/irving-frias/drupal-watcher/internal/drupal"
+	"github.com/irving-frias/drupal-watcher/internal/drush"
 )
 
 type Result struct {
@@ -46,12 +50,35 @@ func Validate(root string) Result {
 	// Validate Drupal root
 	dr := root
 	if cfg.DrupalRoot != nil && *cfg.DrupalRoot != "" {
-		dr = filepath.Join(root, *cfg.DrupalRoot)
+		if filepath.IsAbs(*cfg.DrupalRoot) {
+			dr = *cfg.DrupalRoot
+		} else {
+			dr = filepath.Join(root, *cfg.DrupalRoot)
+		}
 	}
 	if info, err := os.Stat(dr); err == nil && info.IsDir() {
 		res.Entries = append(res.Entries, Entry{Field: "drupalRoot", Message: fmt.Sprintf("Found: %s", dr), OK: true})
 	} else {
 		res.Entries = append(res.Entries, Entry{Field: "drupalRoot", Message: fmt.Sprintf("Not found: %s", dr)})
+		res.Pass = false
+	}
+
+	// Environment profile: Drupal/PHP/runner.
+	profile := drupal.Detect(root)
+	if profile.Version != "" {
+		res.Entries = append(res.Entries, Entry{Field: "drupal", Message: fmt.Sprintf("Drupal %s (major %d)", profile.Version, profile.Major), OK: true})
+	} else if profile.Major > 0 {
+		res.Entries = append(res.Entries, Entry{Field: "drupal", Message: fmt.Sprintf("Drupal major %d detected", profile.Major), OK: true})
+	} else {
+		res.Entries = append(res.Entries, Entry{Field: "drupal", Message: "Version not detected (generic defaults will be used)", OK: true})
+	}
+	if runner := profile.Runner; runner != "" {
+		res.Entries = append(res.Entries, Entry{Field: "runner", Message: fmt.Sprintf("Detected: %s", runner), OK: true})
+	}
+	if phpVer := drupal.DetectPHPVersion(); phpVer != "" {
+		res.Entries = append(res.Entries, Entry{Field: "php", Message: fmt.Sprintf("Found: PHP %s", phpVer), OK: true})
+	} else {
+		res.Entries = append(res.Entries, Entry{Field: "php", Message: "PHP not found in PATH"})
 		res.Pass = false
 	}
 
@@ -71,13 +98,25 @@ func Validate(root string) Result {
 		res.Entries = append(res.Entries, Entry{Field: "patterns", Message: fmt.Sprintf("%d patterns configured", len(cfg.Patterns)), OK: true})
 	}
 
-	// Validate drush
-	cmd := exec.Command("drush", "--version")
-	drushOut, drushErr := cmd.Output()
-	if drushErr == nil {
-		res.Entries = append(res.Entries, Entry{Field: "drush", Message: fmt.Sprintf("Found: drush (%s)", strings.TrimSpace(string(drushOut))), OK: true})
+	// Validate drush using the same resolution used at runtime
+	// (DDEV/Lando runner, project vendor/bin, then PATH).
+	drushBase := drush.GetCmdForDir(cfg, dr)
+	drushResult := drush.RunContext(context.Background(), drushBase, []string{"--version"}, dr)
+	if drushResult.ExitCode == 0 || strings.TrimSpace(drushResult.Stdout) != "" || strings.TrimSpace(drushResult.Stderr) != "" {
+		rawOut := strings.TrimSpace(drushResult.Stdout + drushResult.Stderr)
+		drushVer, drushMajor := drupal.ParseDrushVersion(rawOut)
+		msg := fmt.Sprintf("Found: %s", drushBase)
+		if drushVer != "" {
+			msg = fmt.Sprintf("Found: %s (Drush %s, major %d)", drushBase, drushVer, drushMajor)
+		}
+		if drushResult.ExitCode != 0 {
+			res.Entries = append(res.Entries, Entry{Field: "drush", Message: fmt.Sprintf("Not working (%s): %v", drushBase, rawOut)})
+			res.Pass = false
+		} else {
+			res.Entries = append(res.Entries, Entry{Field: "drush", Message: msg, OK: true})
+		}
 	} else {
-		res.Entries = append(res.Entries, Entry{Field: "drush", Message: fmt.Sprintf("Not found or not working: %v", drushErr)})
+		res.Entries = append(res.Entries, Entry{Field: "drush", Message: fmt.Sprintf("Not found or not working (%s)", drushBase)})
 		res.Pass = false
 	}
 
@@ -123,10 +162,28 @@ var knownCommands = map[string]bool{
 	"cc render": true, "cc theme-registry": true,
 	"cc plugin": true, "cc css-js": true,
 	"cc router": true, "cc entity": true,
+	"cc theme": true, "cc registry": true,
+	"cc menu": true, "cc all": true,
+	"cc block": true, "cc node-types": true,
 }
 
+var cacheTypeRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
 func validateCommand(cmd string) bool {
+	cmd = strings.TrimSpace(cmd)
 	if knownCommands[cmd] {
+		return true
+	}
+	if strings.HasPrefix(cmd, "cc ") {
+		parts := strings.Fields(cmd)
+		if len(parts) < 2 {
+			return false
+		}
+		for _, t := range strings.Split(parts[1], ",") {
+			if t == "" || !cacheTypeRe.MatchString(t) {
+				return false
+			}
+		}
 		return true
 	}
 	return strings.HasPrefix(cmd, "php ") || cmd == "php -l" || cmd == "yaml"
