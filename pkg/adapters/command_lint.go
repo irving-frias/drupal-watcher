@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/irving-frias/drupal-watcher/pkg/core"
 )
@@ -65,6 +66,10 @@ func (c *CommandLintChecker) LintContext(ctx context.Context, filePath string) *
 	if c.root != "" {
 		cmd.Dir = c.root
 	}
+	// Bound how long Wait blocks on inherited stdout/stderr pipes after the
+	// command is cancelled or exits, so wrapper scripts with child processes
+	// cannot delay timeout handling indefinitely.
+	cmd.WaitDelay = 500 * time.Millisecond
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
