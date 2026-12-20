@@ -34,6 +34,24 @@ func RunHeadless(ctx context.Context, i do.Injector, jsonMode bool) error {
 	return RunHeadlessOn(ctx, bus, os.Stdout, jsonMode)
 }
 
+// subscribeEngineEvents forwards engine events from all topics to forward
+// until the returned cleanup function is called.
+func subscribeEngineEvents(bus *eventbus.EventBus, forward func(any)) func() {
+	if bus == nil {
+		return func() {}
+	}
+	unsubs := []func(){
+		bus.SubscribeCancelable(eventbus.TopicFileChange, forward),
+		bus.SubscribeCancelable(eventbus.TopicCacheClear, forward),
+		bus.SubscribeCancelable(eventbus.TopicError, forward),
+	}
+	return func() {
+		for _, unsub := range unsubs {
+			unsub()
+		}
+	}
+}
+
 // RunHeadlessOn streams events from bus to out as plain text or NDJSON.
 func RunHeadlessOn(ctx context.Context, bus *eventbus.EventBus, out io.Writer, jsonMode bool) error {
 	ch := make(chan core.EngineEvent, 256)
@@ -47,11 +65,8 @@ func RunHeadlessOn(ctx context.Context, bus *eventbus.EventBus, out io.Writer, j
 		case <-ctx.Done():
 		}
 	}
-	if bus != nil {
-		bus.Subscribe(eventbus.TopicFileChange, forward)
-		bus.Subscribe(eventbus.TopicCacheClear, forward)
-		bus.Subscribe(eventbus.TopicError, forward)
-	}
+	unsub := subscribeEngineEvents(bus, forward)
+	defer unsub()
 
 	for {
 		select {

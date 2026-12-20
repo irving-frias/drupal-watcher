@@ -31,21 +31,18 @@ func Run(ctx context.Context, i do.Injector) error {
 	}
 	eventChan := make(chan core.EngineEvent, bufferSize)
 
-	if bus != nil {
-		forward := func(event any) {
-			evt, ok := event.(core.EngineEvent)
-			if !ok {
-				return
-			}
-			select {
-			case eventChan <- evt:
-			case <-ctx.Done():
-			}
+	forward := func(event any) {
+		evt, ok := event.(core.EngineEvent)
+		if !ok {
+			return
 		}
-		bus.Subscribe(eventbus.TopicFileChange, forward)
-		bus.Subscribe(eventbus.TopicCacheClear, forward)
-		bus.Subscribe(eventbus.TopicError, forward)
+		select {
+		case eventChan <- evt:
+		case <-ctx.Done():
+		}
 	}
+	unsub := subscribeEngineEvents(bus, forward)
+	defer unsub()
 
 	return ui.RunContext(ctx, eventChan, engine, string(workDir), cfg.GetShowLogo())
 }

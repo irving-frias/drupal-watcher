@@ -86,10 +86,12 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - **All user-facing messages in English**
 - Functions accept optional `root` parameter for testability (defaults to `os.Getwd()`)
 - Caches are per-root via `map[string]*cacheEntry`; use `InvalidateConfigCache(root)` to reset
+- Config writes (`SaveConfig`, YAML saves, `SaveLogoPreference`) use `writeFileAtomic` (temp file + rename) so crashes cannot leave partial configs
+- `validate` checks explicit raw config values (`watchMode` enum and positive `debounce`/`pollInterval`/`lintTimeoutMs`/`eventBufferSize`) via `RawConfigSettings` without changing runtime defaults; command-bearing fields trust model is documented in `SECURITY.md`
 - Use `Get*` prefix for interface methods to avoid naming conflict with struct fields
 - New features should register services via `do.ProvideValue` / `do.Provide` in module `Register(i do.Injector)` functions
 - DI uses `samber/do/v2` — type-safe, no reflection, no codegen. `do.Injector` is the container interface. `app.Shutdown` converts the `*do.ShutdownReport` to `nil` when there are no shutdown errors.
-- EventBus (`internal/app/eventbus/`) decouples modules — new consumers subscribe to topics
+- EventBus (`internal/app/eventbus/`) decouples modules — new consumers subscribe to topics; use `SubscribeCancelable` when a consumer has a bounded lifetime and must unsubscribe on exit
 - PID/starttime files stored in `~/.cache/drupal-watcher/.drupal-watcher-<hash>.pid` with `0600` perms (hash based on project absolute path, supports multiple projects)
 - `lintCommands` keys must be dotted extensions (`.php`, `.html.twig`); entries merge over defaults and `""` disables an extension. `validate` checks key format and executable resolution.
 - `postClearCommands` run via shell after a successful clear; `validate` checks shell syntax when `sh` is available.

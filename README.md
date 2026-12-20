@@ -42,7 +42,7 @@ You can validate your configuration and environment with:
 vendor/bin/drupal-watcher validate
 ```
 
-This checks YAML syntax, Drupal root, detected Drupal/PHP/Drush versions, runner (DDEV/Lando), watched routes, drush, PHPCS, sites, `commandsPerPattern`, `lintCommands` (including extension key format and executable availability), and `postClearCommands` (including shell syntax where `sh` is available). Use `vendor/bin/drupal-watcher validate --json` for machine-readable output in CI.
+This checks YAML syntax, Drupal root, detected Drupal/PHP/Drush versions, runner (DDEV/Lando), watched routes, drush, PHPCS, sites, `commandsPerPattern`, `lintCommands` (including extension key format and executable availability), `postClearCommands` (including shell syntax where `sh` is available), and explicit runtime config values (`watchMode` enum; positive `debounce`, `pollInterval`, `lintTimeoutMs`, and `eventBufferSize`). Use `vendor/bin/drupal-watcher validate --json` for machine-readable output in CI.
 
 The TUI opens automatically. Events appear in real-time, and you can type commands at the prompt:
 
@@ -314,6 +314,8 @@ The following settings can be overridden via environment variables with the `DRU
 | `showLogo`            | Show animated Drupal logo in side panel (default: `true`). Toggle with `logo` command. |
 
 **commandsPerPattern** maps file extensions to drush commands. The most specific match wins (e.g., `.info.yml` matches before `.yml`). Falls back to `cr` if no pattern matches.
+
+`postClearCommands` and custom `lintCommands` execute commands from your configuration with your user privileges (`postClearCommands` through the platform shell). Configuration files and bound environment variables are trusted input; see [SECURITY.md](SECURITY.md#trust-model-for-configurable-commands) before running the watcher on an untrusted project.
 
 ### Version detection & compatibility (Drupal 7–12)
 

@@ -306,3 +306,40 @@ func TestRunHeadlessOnContextCancel(t *testing.T) {
 		}
 	})
 }
+
+func TestRunHeadlessOnUnsubscribesOnExit(t *testing.T) {
+	cases := map[string]func(t *testing.T, ctx context.Context, cancel context.CancelFunc, bus *eventbus.EventBus, out *syncBuffer) error{
+		"context cancel": func(t *testing.T, ctx context.Context, cancel context.CancelFunc, bus *eventbus.EventBus, out *syncBuffer) error {
+			done := make(chan error, 1)
+			go func() { done <- RunHeadlessOn(ctx, bus, out, false) }()
+			waitHeadlessSubscribed(t, bus)
+			cancel()
+			return <-done
+		},
+		"writer error": func(t *testing.T, ctx context.Context, cancel context.CancelFunc, bus *eventbus.EventBus, out *syncBuffer) error {
+			writer := &failingWriter{err: errors.New("write failed")}
+			done := make(chan error, 1)
+			go func() { done <- RunHeadlessOn(ctx, bus, writer, true) }()
+			waitHeadlessSubscribed(t, bus)
+			bus.Publish(eventbus.TopicFileChange, core.EngineEvent{
+				Type:      core.EventChange,
+				File:      "a.php",
+				Timestamp: time.Now(),
+			})
+			return <-done
+		},
+	}
+	for name, runTest := range cases {
+		t.Run(name, func(t *testing.T) {
+			bus := eventbus.New()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			_ = runTest(t, ctx, cancel, bus, &syncBuffer{})
+			for _, topic := range []string{eventbus.TopicFileChange, eventbus.TopicCacheClear, eventbus.TopicError} {
+				if got := bus.SubscriberCount(topic); got != 0 {
+					t.Errorf("topic %s still has %d subscribers after exit", topic, got)
+				}
+			}
+		})
+	}
+}

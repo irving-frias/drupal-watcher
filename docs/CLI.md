@@ -100,9 +100,13 @@ One JSON object per line on stdout (`headlessEvent` in
 - `commandsPerPattern` known commands
 - `lintCommands` extension keys and command/binary resolution
 - `postClearCommands` shell syntax (when `sh` is available)
+- explicit config values: `watchMode` must be `auto`, `fsnotify`, `poll`, or
+  `hybrid`, and `debounce`, `pollInterval`, `lintTimeoutMs`, and
+  `eventBufferSize` must be positive integers when configured
 
 `validate` never executes lint commands or post-clear commands; it only checks
-syntax and resolution.
+syntax and resolution. See [SECURITY.md](../SECURITY.md#trust-model-for-configurable-commands)
+for the trust model of command-bearing configuration fields.
 
 With `--json`, stdout is a single JSON object (`Result` in
 `internal/validate/validate.go`):

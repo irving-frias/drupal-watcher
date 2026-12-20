@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/irving-frias/drupal-watcher/internal/config"
@@ -48,6 +49,8 @@ func Validate(root string) Result {
 	} else {
 		res.Entries = append(res.Entries, Entry{Field: "config.yaml", Message: "Not found (using JSON legacy)", OK: true})
 	}
+
+	validateRawConfigValues(&res, mgr, root)
 
 	// Validate Drupal root
 	dr := root
@@ -312,6 +315,109 @@ func validateSite(root, name string) []Entry {
 		entries = append(entries, Entry{Field: fmt.Sprintf("sites/%s", name), Message: "Directory not found"})
 	}
 	return entries
+}
+
+var validWatchModes = map[string]bool{
+	"auto":     true,
+	"fsnotify": true,
+	"poll":     true,
+	"hybrid":   true,
+}
+
+var positiveConfigIntFields = []struct {
+	key   string
+	field string
+}{
+	{"debounce", "debounce"},
+	{"pollinterval", "pollInterval"},
+	{"linttimeoutms", "lintTimeoutMs"},
+	{"eventbuffersize", "eventBufferSize"},
+}
+
+func rawConfigInt(value any) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case uint64:
+		return int(v), true
+	case float64:
+		return int(v), true
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// validateRawConfigValues reports invalid explicitly configured runtime values
+// that LoadConfig would otherwise replace with defaults.
+func validateRawConfigValues(res *Result, mgr *config.Manager, root string) {
+	raw, err := mgr.RawConfigSettings(root)
+	if err != nil {
+		res.Entries = append(res.Entries, Entry{
+			Field:   "configValues",
+			Message: fmt.Sprintf("Failed to inspect raw config values: %v", err),
+		})
+		res.Pass = false
+		return
+	}
+	if len(raw) == 0 {
+		return
+	}
+
+	if value, ok := raw["watchmode"]; ok {
+		mode, isString := value.(string)
+		if !isString {
+			res.Entries = append(res.Entries, Entry{
+				Field:   "watchMode",
+				Message: fmt.Sprintf("Invalid watchMode %v (expected auto, fsnotify, poll, or hybrid)", value),
+			})
+			res.Pass = false
+		} else if mode != "" {
+			if !validWatchModes[mode] {
+				res.Entries = append(res.Entries, Entry{
+					Field:   "watchMode",
+					Message: fmt.Sprintf("Invalid watchMode %q (expected auto, fsnotify, poll, or hybrid)", mode),
+				})
+				res.Pass = false
+			} else {
+				res.Entries = append(res.Entries, Entry{Field: "watchMode", Message: fmt.Sprintf("Found: %s", mode), OK: true})
+			}
+		}
+	}
+
+	for _, spec := range positiveConfigIntFields {
+		value, ok := raw[spec.key]
+		if !ok {
+			continue
+		}
+		n, valid := rawConfigInt(value)
+		if !valid {
+			res.Entries = append(res.Entries, Entry{
+				Field:   spec.field,
+				Message: fmt.Sprintf("Invalid %s value %v (expected a positive integer)", spec.field, value),
+			})
+			res.Pass = false
+			continue
+		}
+		if n <= 0 {
+			res.Entries = append(res.Entries, Entry{
+				Field:   spec.field,
+				Message: fmt.Sprintf("Invalid %s value %d (expected a positive integer)", spec.field, n),
+			})
+			res.Pass = false
+			continue
+		}
+		res.Entries = append(res.Entries, Entry{
+			Field:   spec.field,
+			Message: fmt.Sprintf("Found: %d", n),
+			OK:      true,
+		})
+	}
 }
 
 // ErrValidation is returned by RunValidate on failure.

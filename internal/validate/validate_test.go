@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/irving-frias/drupal-watcher/internal/config"
 )
 
 func TestValidateCommand(t *testing.T) {
@@ -247,4 +249,111 @@ postClearCommands:
 	if string(reencoded) != string(b1) {
 		t.Errorf("JSON shape not stable after round-trip:\n%s\n%s", b1, reencoded)
 	}
+}
+
+func TestValidateRawConfigValuesRejectsInvalidWatchModeAndRanges(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "configs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "watchMode: sometimes\ndebounce: 0\npollInterval: -10\nlintTimeoutMs: 0\neventBufferSize: -1\n"
+	if err := os.WriteFile(filepath.Join(root, "configs", "config.yaml"), []byte(cfg), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := config.NewManager()
+	res := Result{Pass: true}
+	validateRawConfigValues(&res, mgr, root)
+	if res.Pass {
+		t.Fatal("expected validation failure for invalid raw config values")
+	}
+	want := map[string]string{
+		"watchMode":       "Invalid watchMode",
+		"debounce":        "expected a positive integer",
+		"pollInterval":    "expected a positive integer",
+		"lintTimeoutMs":   "expected a positive integer",
+		"eventBufferSize": "expected a positive integer",
+	}
+	byField := make(map[string]Entry, len(res.Entries))
+	for _, entry := range res.Entries {
+		byField[entry.Field] = entry
+	}
+	for field, message := range want {
+		entry, ok := byField[field]
+		if !ok {
+			t.Errorf("missing entry for %s in %+v", field, res.Entries)
+			continue
+		}
+		if entry.OK {
+			t.Errorf("expected %s entry to fail, got %+v", field, entry)
+		}
+		if !strings.Contains(entry.Message, message) {
+			t.Errorf("%s message = %q, want containing %q", field, entry.Message, message)
+		}
+	}
+}
+
+func TestValidateRawConfigValuesAcceptsValidAndOmitted(t *testing.T) {
+	t.Run("valid explicit values", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "configs"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		cfg := "watchMode: hybrid\ndebounce: 500\npollInterval: 1000\nlintTimeoutMs: 12000\neventBufferSize: 250\n"
+		if err := os.WriteFile(filepath.Join(root, "configs", "config.yaml"), []byte(cfg), 0644); err != nil {
+			t.Fatal(err)
+		}
+		res := Result{Pass: true}
+		validateRawConfigValues(&res, config.NewManager(), root)
+		if !res.Pass {
+			t.Fatalf("expected valid values to pass, got %+v", res.Entries)
+		}
+		if len(res.Entries) != 5 {
+			t.Fatalf("expected 5 OK entries, got %+v", res.Entries)
+		}
+		for _, entry := range res.Entries {
+			if !entry.OK {
+				t.Errorf("expected OK entry, got %+v", entry)
+			}
+		}
+	})
+
+	t.Run("omitted values use defaults and pass", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "configs"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "configs", "config.yaml"), []byte("routes:\n  - web/modules/custom\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		res := Result{Pass: true}
+		validateRawConfigValues(&res, config.NewManager(), root)
+		if !res.Pass || len(res.Entries) != 0 {
+			t.Fatalf("expected pass with no entries, pass=%v entries=%+v", res.Pass, res.Entries)
+		}
+	})
+
+	t.Run("json fallback values are validated", func(t *testing.T) {
+		root := t.TempDir()
+		legacy := `{"watchMode":"poll","debounce":-5,"eventBufferSize":0}`
+		if err := os.WriteFile(filepath.Join(root, "watcher.config.json"), []byte(legacy), 0644); err != nil {
+			t.Fatal(err)
+		}
+		res := Result{Pass: true}
+		validateRawConfigValues(&res, config.NewManager(), root)
+		if res.Pass {
+			t.Fatal("expected JSON config failures")
+		}
+		failed := map[string]bool{}
+		for _, entry := range res.Entries {
+			if !entry.OK {
+				failed[entry.Field] = true
+			}
+		}
+		if !failed["debounce"] || !failed["eventBufferSize"] {
+			t.Fatalf("expected debounce and eventBufferSize failures, got %+v", res.Entries)
+		}
+		if failed["watchMode"] {
+			t.Errorf("expected valid watchMode, got %+v", res.Entries)
+		}
+	})
 }

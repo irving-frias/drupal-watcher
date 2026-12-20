@@ -684,3 +684,219 @@ func TestLintToggle(t *testing.T) {
 		t.Fatal("expected execution to proceed when lint is disabled")
 	}
 }
+
+func TestEngineRunCancellationStopsDebounceTimer(t *testing.T) {
+	var calls atomic.Int32
+	started := make(chan struct{})
+	watcher := &mockWatcher{
+		eventsCh:  make(chan core.FileEvent),
+		errsCh:    make(chan error),
+		startedCh: started,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e := NewEngine(EngineConfig{
+		Watcher: watcher,
+		Executor: executorFunc(func(context.Context, []string, string) core.ExecutionResult {
+			calls.Add(1)
+			return core.ExecutionResult{ExitCode: 0}
+		}),
+		Logger:             testLogger(),
+		Debounce:           100,
+		CommandsPerPattern: map[string]string{".php": "cc plugin"},
+		Routes:             []string{"web/modules/custom"},
+	})
+	runDone := make(chan error, 1)
+	go func() { runDone <- e.Run(ctx) }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not start")
+	}
+
+	watcher.eventsCh <- core.FileEvent{Path: "web/modules/custom/foo/foo.php"}
+	waitCondition(t, time.Second, func() bool { return e.pending.Load() })
+	cancel()
+	select {
+	case err := <-runDone:
+		if err != context.Canceled {
+			t.Fatalf("Run returned %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("engine did not stop after cancel")
+	}
+
+	e.mu.Lock()
+	timerNil := e.timer == nil
+	e.mu.Unlock()
+	if !timerNil {
+		t.Error("expected debounce timer to be cleared when Run exits")
+	}
+	if e.pending.Load() {
+		t.Error("expected pending state cleared when Run exits")
+	}
+	time.Sleep(150 * time.Millisecond)
+	if got := calls.Load(); got != 0 {
+		t.Errorf("expected no executions after Run exit, got %d", got)
+	}
+}
+
+func TestEngineRunEventChannelCloseStopsDebounceTimer(t *testing.T) {
+	var calls atomic.Int32
+	started := make(chan struct{})
+	watcher := &mockWatcher{
+		eventsCh:  make(chan core.FileEvent),
+		errsCh:    make(chan error),
+		startedCh: started,
+	}
+	e := NewEngine(EngineConfig{
+		Watcher: watcher,
+		Executor: executorFunc(func(context.Context, []string, string) core.ExecutionResult {
+			calls.Add(1)
+			return core.ExecutionResult{ExitCode: 0}
+		}),
+		Logger:             testLogger(),
+		Debounce:           80,
+		CommandsPerPattern: map[string]string{".php": "cc plugin"},
+		Routes:             []string{"web/modules/custom"},
+	})
+	runDone := make(chan error, 1)
+	go func() { runDone <- e.Run(context.Background()) }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not start")
+	}
+
+	watcher.eventsCh <- core.FileEvent{Path: "web/modules/custom/foo/foo.php"}
+	waitCondition(t, time.Second, func() bool { return e.pending.Load() })
+	close(watcher.eventsCh)
+
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("expected nil after event channel close, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("engine did not stop after event channel close")
+	}
+	time.Sleep(120 * time.Millisecond)
+	if got := calls.Load(); got != 0 {
+		t.Errorf("expected no executions after event channel close, got %d", got)
+	}
+}
+
+func TestShutdownStopsDebounceAndLazyTimers(t *testing.T) {
+	var calls atomic.Int32
+	exec := executorFunc(func(context.Context, []string, string) core.ExecutionResult {
+		calls.Add(1)
+		return core.ExecutionResult{ExitCode: 0}
+	})
+	e := NewEngine(EngineConfig{
+		Executor:           exec,
+		Logger:             testLogger(),
+		LazyRebuildMs:      50,
+		CommandsPerPattern: map[string]string{".php": "cc plugin"},
+	})
+
+	e.mu.Lock()
+	e.pending.Store(true)
+	e.timer = time.AfterFunc(30*time.Millisecond, func() {
+		if e.pending.Load() {
+			e.processBatch()
+		}
+	})
+	e.mu.Unlock()
+
+	e.scheduleLazyRebuild(map[string]struct{}{"test.php": {}}, "test.php")
+
+	e.lazyMu.Lock()
+	lazyScheduled := e.lazyTimer != nil && e.lazyPending
+	e.lazyMu.Unlock()
+	if !lazyScheduled {
+		t.Fatal("expected lazy rebuild timer to be scheduled")
+	}
+
+	if err := e.Shutdown(); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	e.mu.Lock()
+	debounceTimerNil := e.timer == nil
+	e.mu.Unlock()
+	if !debounceTimerNil {
+		t.Error("expected debounce timer to be cleared by Shutdown")
+	}
+	e.lazyMu.Lock()
+	lazyTimerNil := e.lazyTimer == nil
+	lazyPending := e.lazyPending
+	e.lazyMu.Unlock()
+	if !lazyTimerNil || lazyPending {
+		t.Errorf("expected lazy timer cleared and pending false, timerNil=%v pending=%v", lazyTimerNil, lazyPending)
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	if got := calls.Load(); got != 0 {
+		t.Errorf("expected no executions after Shutdown, got %d", got)
+	}
+}
+
+func TestEngineRunShutdownPublishesNoFurtherEvents(t *testing.T) {
+	bus := eventbus.New()
+	var events atomic.Int32
+	bus.Subscribe(eventbus.TopicFileChange, func(any) { events.Add(1) })
+	bus.Subscribe(eventbus.TopicCacheClear, func(any) { events.Add(1) })
+	bus.Subscribe(eventbus.TopicError, func(any) { events.Add(1) })
+
+	started := make(chan struct{})
+	watcher := &mockWatcher{
+		eventsCh:  make(chan core.FileEvent),
+		errsCh:    make(chan error),
+		startedCh: started,
+	}
+	e := NewEngine(EngineConfig{
+		Watcher:  watcher,
+		Executor: executorFunc(func(context.Context, []string, string) core.ExecutionResult { return core.ExecutionResult{} }),
+		Logger:   testLogger(),
+		Debounce: 80,
+		EventBus: bus,
+		Routes:   []string{"web/modules/custom"},
+	})
+	runDone := make(chan error, 1)
+	go func() { runDone <- e.Run(context.Background()) }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not start")
+	}
+	watcher.eventsCh <- core.FileEvent{Path: "web/modules/custom/foo/foo.php"}
+	waitCondition(t, time.Second, func() bool { return events.Load() >= 1 })
+
+	if err := e.Shutdown(); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	select {
+	case err := <-runDone:
+		if err != context.Canceled {
+			t.Errorf("Run returned %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("engine did not stop after Shutdown")
+	}
+	afterShutdown := events.Load()
+	time.Sleep(120 * time.Millisecond)
+	if got := events.Load(); got != afterShutdown {
+		t.Errorf("events published after Shutdown: before=%d after=%d", afterShutdown, got)
+	}
+}
+
+func waitCondition(t *testing.T, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("condition not met before timeout")
+}

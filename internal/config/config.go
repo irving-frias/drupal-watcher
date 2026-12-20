@@ -376,17 +376,22 @@ func bindEnv(v *viper.Viper) {
 	}
 }
 
-func (m *Manager) loadViper(root string) (Config, bool, error) {
-	r := getRoot(root)
+func newConfigViper(root string) *viper.Viper {
 	// Drupal file extensions contain dots; do not treat them as nested keys.
 	v := viper.NewWithOptions(viper.KeyDelimiter("::"))
 	v.SetConfigName("config")
 	v.SetConfigType("yaml")
-	v.AddConfigPath(filepath.Join(r, "configs"))
+	v.AddConfigPath(filepath.Join(root, "configs"))
 	v.SetEnvPrefix("DRUPAL_WATCHER")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.AutomaticEnv()
 	bindEnv(v)
+	return v
+}
+
+func (m *Manager) loadViper(root string) (Config, bool, error) {
+	r := getRoot(root)
+	v := newConfigViper(r)
 
 	if err := v.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
@@ -401,6 +406,46 @@ func (m *Manager) loadViper(root string) (Config, bool, error) {
 	}
 
 	return cfg, true, nil
+}
+
+// RawConfigSettings returns the effective raw configuration values before
+// defaults, normalization, and migrations are applied. Keys are lowercased
+// to match viper's handling of YAML. Environment overrides bound for YAML
+// config are included. It returns nil when no config file exists; for legacy
+// JSON configs it returns the decoded JSON object.
+func (m *Manager) RawConfigSettings(root string) (map[string]any, error) {
+	r := getRoot(root)
+	v := newConfigViper(r)
+	err := v.ReadInConfig()
+	if err == nil {
+		settings := v.AllSettings()
+		out := make(map[string]any, len(settings))
+		for k, val := range settings {
+			out[strings.ToLower(k)] = val
+		}
+		return out, nil
+	}
+	if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
+		return nil, fmt.Errorf("read YAML config: %w", err)
+	}
+
+	cp := m.configPath(r)
+	data, err := os.ReadFile(cp)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, len(parsed))
+	for k, val := range parsed {
+		out[strings.ToLower(k)] = val
+	}
+	return out, nil
 }
 
 func (m *Manager) LoadConfig(root string) (Config, error) {
@@ -594,13 +639,51 @@ func migrateCommands(cmds map[string]string) map[string]string {
 	return cmds
 }
 
+// writeFileAtomic writes data to path via a temporary file in the same
+// directory and renames it into place so readers never observe partial writes.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func (m *Manager) SaveConfig(cfg Config, root string) error {
 	r := getRoot(root)
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(m.configPath(r), b, 0644); err != nil {
+	if err := writeFileAtomic(m.configPath(r), b, 0644); err != nil {
 		return err
 	}
 	m.setCachedConfig(r, nil)
@@ -677,7 +760,7 @@ func (m *Manager) saveYamlConfig(cfg Config, root string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(yp, out, 0644)
+	return writeFileAtomic(yp, out, 0644)
 }
 
 func (m *Manager) InvalidateConfigCache(root string) {
@@ -710,7 +793,7 @@ func SaveLogoPreference(root string, show bool) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(yp, out, 0644)
+	return writeFileAtomic(yp, out, 0644)
 }
 
 func setYAMLMappingValue(doc *yaml.Node, key string, value *yaml.Node) error {

@@ -109,6 +109,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	e.runCtx = ctx
 	e.stopping.Store(false)
 	e.mu.Unlock()
+	defer e.stopTimers()
 	events, errs := e.Watcher.Start(ctx)
 
 	e.Logger.Info("orchestrator started",
@@ -608,22 +609,34 @@ func (e *Engine) Shutdown() error {
 	e.stopping.Store(true)
 	e.mu.Lock()
 	cancel := e.cancel
-	if e.timer != nil {
-		e.timer.Stop()
-	}
 	e.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	e.lazyMu.Lock()
-	if e.lazyTimer != nil {
-		e.lazyTimer.Stop()
-	}
-	e.lazyPending = false
-	e.lazyMu.Unlock()
+	e.stopTimers()
 	e.workMu.Lock()
 	defer e.workMu.Unlock()
 	return nil
+}
+
+// stopTimers cancels pending debounce and lazy rebuild work. It is called when
+// Run exits and from Shutdown so callbacks cannot fire after lifecycle end.
+func (e *Engine) stopTimers() {
+	e.mu.Lock()
+	if e.timer != nil {
+		e.timer.Stop()
+		e.timer = nil
+	}
+	e.pending.Store(false)
+	e.mu.Unlock()
+
+	e.lazyMu.Lock()
+	if e.lazyTimer != nil {
+		e.lazyTimer.Stop()
+		e.lazyTimer = nil
+	}
+	e.lazyPending = false
+	e.lazyMu.Unlock()
 }
 
 func (e *Engine) String() string {

@@ -713,3 +713,33 @@ func TestLoadConfigJSONMigrationPersists(t *testing.T) {
 		t.Errorf("expected migrated command after reload, got %q", got)
 	}
 }
+
+func TestRawConfigSettingsIncludesYAMLAndEnvWithoutDefaults(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "configs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	yamlData := "debounce: 0\nwatchMode: bogus\nroutes:\n  - web/modules/custom\n"
+	if err := os.WriteFile(filepath.Join(root, "configs", "config.yaml"), []byte(yamlData), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DRUPAL_WATCHER_POLL_INTERVAL", "-5")
+
+	m := config.NewManager()
+	raw, err := m.RawConfigSettings(root)
+	if err != nil {
+		t.Fatalf("RawConfigSettings: %v", err)
+	}
+	if got := raw["debounce"]; got != 0 {
+		t.Errorf("raw debounce = %#v, want 0", got)
+	}
+	if got := raw["watchmode"]; got != "bogus" {
+		t.Errorf("raw watchmode = %#v, want bogus", got)
+	}
+	if got := raw["pollinterval"]; got != "-5" {
+		t.Errorf("raw pollinterval = %#v, want -5", got)
+	}
+	if _, ok := raw["linttimeoutms"]; ok {
+		t.Error("expected omitted lintTimeoutMs not to appear in raw settings")
+	}
+}
