@@ -120,7 +120,7 @@ While the TUI is running, type commands at the prompt:
 | `filter type <kind>`          | Filter by event type: `change`, `clear`, `error` |
 | `filter clear` / `filter`     | Remove all active filters                 |
 | `clear`                       | Clear the event log                       |
-| `copy`                        | Copy the last error (or event) to the clipboard |
+| `copy`                        | Copy the last error, last clear output, or event to the clipboard |
 | `pause` / `resume`            | Pause or resume event log updates         |
 | `twig:debug on` / `twig:debug off` | Toggle Twig debug mode via `drush twig:debug` |
 | `help`                        | Show available commands and keybinds      |

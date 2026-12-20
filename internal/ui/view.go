@@ -207,7 +207,7 @@ func (m *Model) renderHelp() string {
 	b.WriteString(fmt.Sprintf("\n  %s  type <kind>     Filter by type: change, clear, error", green.Render("filter")))
 	b.WriteString(fmt.Sprintf("\n  %s  clear           Remove all active filters", green.Render("filter")))
 	b.WriteString(fmt.Sprintf("\n  %s       Clear the event log", green.Render("clear")))
-	b.WriteString(fmt.Sprintf("\n  %s        Copy the last error to the clipboard", green.Render("copy")))
+	b.WriteString(fmt.Sprintf("\n  %s        Copy the last error, clear output, or event", green.Render("copy")))
 	b.WriteString(fmt.Sprintf("\n  %s       Pause/resume event log updates", green.Render("pause")))
 	b.WriteString(fmt.Sprintf("\n  %s on|off  Toggle Twig debug mode via drush", green.Render("twig:debug")))
 	b.WriteString(fmt.Sprintf("\n  %s       Show this help", green.Render("help")))

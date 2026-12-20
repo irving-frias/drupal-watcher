@@ -114,11 +114,12 @@ type Model struct {
 	typeFilter string
 	siteClears map[string]int64
 
-	logPaused    bool
-	pausedEvents int
-	errorCount   int
-	lastError    string
-	lastClearMs  int64
+	logPaused       bool
+	pausedEvents    int
+	errorCount      int
+	lastError       string
+	lastClearOutput string
+	lastClearMs     int64
 
 	showHelp      bool
 	showStar      bool

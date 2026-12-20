@@ -205,3 +205,63 @@ func TestTypingShortcutsOnlyWhenInputEmpty(t *testing.T) {
 		t.Fatal("expected 'p' with empty input to pause log")
 	}
 }
+
+func TestCopyTextPriority(t *testing.T) {
+	m := &Model{}
+	if got := m.copyText(); got != "" {
+		t.Fatalf("expected empty copy text, got %q", got)
+	}
+
+	m.events = []eventLine{
+		{Content: "Change detected: a.php", Kind: kindChange},
+		{Content: "system noise", Kind: kindSystem},
+	}
+	if got := m.copyText(); got != "Change detected: a.php" {
+		t.Fatalf("expected latest non-system event, got %q", got)
+	}
+
+	m.lastClearOutput = "Warning: something happened"
+	if got := m.copyText(); got != "Warning: something happened" {
+		t.Fatalf("expected last clear output to win over event, got %q", got)
+	}
+
+	m.lastError = "Error in a.php: syntax error"
+	if got := m.copyText(); got != "Error in a.php: syntax error" {
+		t.Fatalf("expected last error to win over clear output, got %q", got)
+	}
+}
+
+func TestCacheClearUpdatesCopySources(t *testing.T) {
+	m := newTestModel(false)
+	m.events = []eventLine{{Content: "Change detected: a.php", Kind: kindChange}}
+
+	_, _ = m.Update(engineEventMsg{Event: core.EngineEvent{
+		Type:      core.EventCacheClear,
+		Commands:  "cache:rebuild",
+		Stderr:    "  Warning: deprecated thing  \n",
+		ExitCode:  0,
+		Timestamp: time.Now(),
+	}})
+	if m.lastClearOutput != "Warning: deprecated thing" {
+		t.Fatalf("expected trimmed clear output, got %q", m.lastClearOutput)
+	}
+	if got := m.copyText(); got != "Warning: deprecated thing" {
+		t.Fatalf("expected copyText to prefer clear output, got %q", got)
+	}
+
+	_, _ = m.Update(engineEventMsg{Event: core.EngineEvent{
+		Type:      core.EventError,
+		File:      "a.php",
+		Error:     errTest,
+		Timestamp: time.Now(),
+	}})
+	if got := m.copyText(); !strings.Contains(got, "syntax error") {
+		t.Fatalf("expected copyText to prefer last error, got %q", got)
+	}
+}
+
+var errTest = testError("syntax error")
+
+type testError string
+
+func (e testError) Error() string { return string(e) }

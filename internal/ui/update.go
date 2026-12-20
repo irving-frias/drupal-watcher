@@ -329,6 +329,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				m.lastError = errText
 			}
+			if output := strings.TrimSpace(evt.Stderr); output != "" {
+				m.lastClearOutput = output
+			}
 			if evt.Duration > 0 {
 				m.lastClearMs = evt.Duration.Milliseconds()
 			}
@@ -594,6 +597,23 @@ func (m *Model) completeInput() {
 	}
 }
 
+// copyText returns the most relevant text for the copy command: the last
+// error, then the last non-empty drush clear output, then the latest event.
+func (m *Model) copyText() string {
+	if m.lastError != "" {
+		return m.lastError
+	}
+	if m.lastClearOutput != "" {
+		return m.lastClearOutput
+	}
+	for i := len(m.events) - 1; i >= 0; i-- {
+		if m.events[i].Kind != kindSystem {
+			return stripANSI(m.events[i].Content)
+		}
+	}
+	return ""
+}
+
 func (m *Model) executeCommand(cmd string) tea.Cmd {
 	parts := strings.Fields(cmd)
 	if len(parts) == 0 {
@@ -653,16 +673,7 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 			Style:     infoStyle,
 		})
 	case "copy":
-		text := m.lastError
-		if text == "" {
-			// Fall back to the last event line.
-			for i := len(m.events) - 1; i >= 0; i-- {
-				if m.events[i].Kind != kindSystem {
-					text = stripANSI(m.events[i].Content)
-					break
-				}
-			}
-		}
+		text := m.copyText()
 		if text == "" {
 			m.pushLocal(eventLine{
 				Timestamp: time.Now().Format("15:04:05"),
@@ -680,7 +691,7 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 		} else {
 			m.pushLocal(eventLine{
 				Timestamp: time.Now().Format("15:04:05"),
-				Content:   "Copied last error/event to clipboard",
+				Content:   "Copied last error/output/event to clipboard",
 				Style:     successStyle,
 			})
 		}
