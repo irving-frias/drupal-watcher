@@ -67,7 +67,7 @@ check_same('darwin/arm64 binary', 'drupal-watcher-darwin-arm64', $platform['bina
 
 $platform = dw_resolve_platform('WINNT', 'amd64');
 check_same('windows platform', 'windows-amd64', $platform['platform']);
-check_true('windows uses zip', $platform['archiveName'] === 'drupal-watcher-windows-amd64.exe.zip');
+check_same('windows archive', 'drupal-watcher-windows-amd64.zip', $platform['archiveName']);
 check_true('windows flag', $platform['isWindows']);
 
 $platform = dw_resolve_platform('FreeBSD', 'x86_64');
@@ -79,6 +79,19 @@ check_same('unknown arch passthrough', 'riscv64', $platform['goarch']);
 check_true('unknown arch unsupported', !$platform['supported']);
 
 check_same('supported platform count', 5, count(dw_supported_platforms()));
+
+// Archive names must match the assets published by the release workflow.
+$releaseArchives = [
+	'linux-amd64'   => ['drupal-watcher-linux-amd64.gz', 'Linux', 'x86_64'],
+	'linux-arm64'   => ['drupal-watcher-linux-arm64.gz', 'Linux', 'aarch64'],
+	'darwin-amd64'  => ['drupal-watcher-darwin-amd64.gz', 'Darwin', 'x86_64'],
+	'darwin-arm64'  => ['drupal-watcher-darwin-arm64.gz', 'Darwin', 'arm64'],
+	'windows-amd64' => ['drupal-watcher-windows-amd64.zip', 'WINNT', 'amd64'],
+];
+foreach ($releaseArchives as $platformName => [$archive, $phpOs, $machine]) {
+	$resolved = dw_resolve_platform($phpOs, $machine);
+	check_same("release archive for {$platformName}", $archive, $resolved['archiveName']);
+}
 
 // Checksums
 $digest = str_repeat('a', 64);

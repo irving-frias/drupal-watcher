@@ -69,7 +69,7 @@ function dw_resolve_platform(string $phpOs, string $unameMachine): array
 		'isWindows'   => $isWindows,
 		'binaryName'  => "drupal-watcher-{$goos}-{$goarch}",
 		'archiveName' => $isWindows
-			? "drupal-watcher-{$goos}-{$goarch}.exe.zip"
+			? "drupal-watcher-{$goos}-{$goarch}.zip"
 			: "drupal-watcher-{$goos}-{$goarch}.gz",
 	];
 }
