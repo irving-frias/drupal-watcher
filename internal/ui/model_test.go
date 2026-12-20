@@ -265,3 +265,65 @@ var errTest = testError("syntax error")
 type testError string
 
 func (e testError) Error() string { return string(e) }
+
+type fakeLintInfo struct {
+	fakeEngineInfo
+	available bool
+	enabled   bool
+}
+
+func (f *fakeLintInfo) LintAvailable() bool         { return f.available }
+func (f *fakeLintInfo) LintEnabled() bool           { return f.enabled }
+func (f *fakeLintInfo) SetLintEnabled(enabled bool) { f.enabled = enabled }
+
+func lastEventContent(m *Model) string {
+	if len(m.events) == 0 {
+		return ""
+	}
+	return m.events[len(m.events)-1].Content
+}
+
+func TestLintCommandTogglesSessionState(t *testing.T) {
+	info := &fakeLintInfo{available: true, enabled: true}
+	m := newTestModel(false)
+	m.engineInfo = info
+
+	if cmd := m.executeCommand("lint off"); cmd != nil {
+		t.Fatal("expected lint command to return nil command")
+	}
+	if info.enabled {
+		t.Fatal("expected lint to be disabled")
+	}
+	if got := lastEventContent(m); !strings.Contains(got, "Linting disabled") {
+		t.Fatalf("unexpected message: %q", got)
+	}
+
+	m.executeCommand("lint on")
+	if !info.enabled {
+		t.Fatal("expected lint to be enabled")
+	}
+
+	m.executeCommand("lint")
+	if got := lastEventContent(m); !strings.Contains(got, "Linting is enabled") {
+		t.Fatalf("unexpected status message: %q", got)
+	}
+
+	m.executeCommand("lint maybe")
+	if got := lastEventContent(m); !strings.Contains(got, "Usage: lint on|off") {
+		t.Fatalf("unexpected usage message: %q", got)
+	}
+
+	m.executeCommand("status")
+	if got := lastEventContent(m); !strings.Contains(got, "Lint: enabled") {
+		t.Fatalf("expected status to include lint state, got %q", got)
+	}
+}
+
+func TestLintCommandUnavailable(t *testing.T) {
+	m := newTestModel(false)
+	m.engineInfo = &fakeLintInfo{available: false}
+	m.executeCommand("lint on")
+	if got := lastEventContent(m); !strings.Contains(got, "not available") {
+		t.Fatalf("unexpected message: %q", got)
+	}
+}

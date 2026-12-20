@@ -209,6 +209,7 @@ func (m *Model) renderHelp() string {
 	b.WriteString(fmt.Sprintf("\n  %s       Clear the event log", green.Render("clear")))
 	b.WriteString(fmt.Sprintf("\n  %s        Copy the last error, clear output, or event", green.Render("copy")))
 	b.WriteString(fmt.Sprintf("\n  %s       Pause/resume event log updates", green.Render("pause")))
+	b.WriteString(fmt.Sprintf("\n  %s on|off  Toggle linting for this session", green.Render("lint")))
 	b.WriteString(fmt.Sprintf("\n  %s on|off  Toggle Twig debug mode via drush", green.Render("twig:debug")))
 	b.WriteString(fmt.Sprintf("\n  %s       Show this help", green.Render("help")))
 	b.WriteString(fmt.Sprintf("\n  %s        Stop the watcher and exit", green.Render("stop")))

@@ -640,3 +640,47 @@ func TestStartTime(t *testing.T) {
 		t.Error("start time should be between before and after")
 	}
 }
+
+func TestLintToggle(t *testing.T) {
+	var calls atomic.Int32
+	checker := &stubLintChecker{result: &core.LintResult{File: "test.php", Error: "syntax error"}}
+	e := NewEngine(EngineConfig{
+		Executor: executorFunc(func(context.Context, []string, string) core.ExecutionResult {
+			calls.Add(1)
+			return core.ExecutionResult{ExitCode: 0}
+		}),
+		Logger:             testLogger(),
+		LintCheckers:       map[string]core.LintChecker{".php": checker},
+		SkipLint:           true,
+		Routes:             []string{"test.php"},
+		CommandsPerPattern: map[string]string{".php": "cc plugin"},
+	})
+	e.changedFiles = map[string]struct{}{"test.php": {}}
+	e.lastFile = "test.php"
+
+	if !e.LintAvailable() {
+		t.Fatal("expected lint to be available")
+	}
+	if e.LintEnabled() {
+		t.Fatal("expected lint to start disabled when SkipLint is set")
+	}
+
+	e.SetLintEnabled(true)
+	if !e.LintEnabled() {
+		t.Fatal("expected lint to be enabled")
+	}
+	e.processBatch()
+	if calls.Load() != 0 {
+		t.Fatal("expected failing lint to block execution")
+	}
+
+	// Re-queue the retained file and disable lint; execution should proceed.
+	e.SetLintEnabled(false)
+	if e.LintEnabled() {
+		t.Fatal("expected lint to be disabled")
+	}
+	e.processBatch()
+	if calls.Load() != 1 {
+		t.Fatal("expected execution to proceed when lint is disabled")
+	}
+}

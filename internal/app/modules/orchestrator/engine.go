@@ -36,8 +36,9 @@ type Engine struct {
 	DrupalRoot          string
 	Routes              []string
 
-	pending  atomic.Bool
-	stopping atomic.Bool
+	pending      atomic.Bool
+	stopping     atomic.Bool
+	lintDisabled atomic.Bool
 
 	mu           sync.Mutex
 	changedFiles map[string]struct{}
@@ -73,7 +74,7 @@ func NewEngine(cfg EngineConfig) *Engine {
 	if lintTimeout <= 0 {
 		lintTimeout = 30 * time.Second
 	}
-	return &Engine{
+	e := &Engine{
 		Watcher:             cfg.Watcher,
 		Executor:            cfg.Executor,
 		SiteExecutorFactory: cfg.SiteExecutorFactory,
@@ -96,6 +97,8 @@ func NewEngine(cfg EngineConfig) *Engine {
 		runCtx:              context.Background(),
 		startTime:           time.Now(),
 	}
+	e.lintDisabled.Store(cfg.SkipLint)
+	return e
 }
 
 func (e *Engine) Run(ctx context.Context) error {
@@ -275,7 +278,7 @@ func (e *Engine) processBatch() {
 
 	changes := int64(len(files))
 
-	if !e.SkipLint && len(e.LintCheckers) > 0 {
+	if e.LintEnabled() {
 		if fail := e.lintFiles(files); fail != nil {
 			e.mu.Lock()
 			for file := range files {
@@ -650,6 +653,21 @@ func (e *Engine) String() string {
 
 func DefaultDebounce() int {
 	return 800
+}
+
+// LintAvailable reports whether any lint checker is configured for this engine.
+func (e *Engine) LintAvailable() bool {
+	return len(e.LintCheckers) > 0
+}
+
+// LintEnabled reports whether linting currently runs before cache clears.
+func (e *Engine) LintEnabled() bool {
+	return e.LintAvailable() && !e.lintDisabled.Load()
+}
+
+// SetLintEnabled toggles linting for this session without modifying config.
+func (e *Engine) SetLintEnabled(enabled bool) {
+	e.lintDisabled.Store(!enabled)
 }
 
 type EngineConfig struct {

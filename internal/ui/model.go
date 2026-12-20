@@ -92,6 +92,14 @@ type EngineInfo interface {
 	StartTime() time.Time
 }
 
+// LintController is optionally implemented by an EngineInfo that supports
+// toggling linting at runtime from the TUI.
+type LintController interface {
+	LintAvailable() bool
+	LintEnabled() bool
+	SetLintEnabled(enabled bool)
+}
+
 type Model struct {
 	eventChan  <-chan core.EngineEvent
 	engineInfo EngineInfo
@@ -302,7 +310,7 @@ func (m *Model) addToHistory(cmd string) {
 }
 
 var commands = []string{
-	"status", "stats", "filter", "clear", "copy", "pause", "resume",
+	"status", "stats", "filter", "clear", "copy", "pause", "resume", "lint",
 	"twig:debug", "logo", "powermode", "star", "dismiss", "help", "stop", "quit", "exit",
 }
 

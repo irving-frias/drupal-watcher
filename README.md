@@ -122,6 +122,7 @@ While the TUI is running, type commands at the prompt:
 | `clear`                       | Clear the event log                       |
 | `copy`                        | Copy the last error, last clear output, or event to the clipboard |
 | `pause` / `resume`            | Pause or resume event log updates         |
+| `lint on` / `lint off` / `lint` | Enable/disable linting for this session (or show state) |
 | `twig:debug on` / `twig:debug off` | Toggle Twig debug mode via `drush twig:debug` |
 | `help`                        | Show available commands and keybinds      |
 | `star`                        | Open GitHub repo in browser               |

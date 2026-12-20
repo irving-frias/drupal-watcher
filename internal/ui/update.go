@@ -579,6 +579,18 @@ func (m *Model) completeInput() {
 		return
 	}
 
+	if len(parts) == 2 && parts[0] == "lint" && !strings.HasSuffix(input, " ") {
+		prefix := parts[1]
+		for _, opt := range []string{"on", "off"} {
+			if strings.HasPrefix(opt, prefix) {
+				m.input.SetValue("lint " + opt)
+				m.input.CursorEnd()
+				return
+			}
+		}
+		return
+	}
+
 	if len(parts) >= 2 && parts[0] == "filter" && !strings.HasSuffix(input, " ") {
 		prefix := parts[1]
 		var matches []string
@@ -642,11 +654,21 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 		if m.logPaused {
 			pauseDesc = fmt.Sprintf("paused (%d pending)", m.pausedEvents)
 		}
+		lintDesc := ""
+		if ctrl, ok := m.engineInfo.(LintController); ok {
+			if !ctrl.LintAvailable() {
+				lintDesc = " | Lint: unavailable"
+			} else if ctrl.LintEnabled() {
+				lintDesc = " | Lint: enabled"
+			} else {
+				lintDesc = " | Lint: disabled"
+			}
+		}
 		m.pushLocal(eventLine{
 			Timestamp: time.Now().Format("15:04:05"),
-			Content: fmt.Sprintf("PID %d | Changes: %d | Clears: %d | Errors: %d | Uptime: %s\nRoot: %s\nFilters: %s | Log: %s | Memory: %.1f MB",
+			Content: fmt.Sprintf("PID %d | Changes: %d | Clears: %d | Errors: %d | Uptime: %s\nRoot: %s\nFilters: %s | Log: %s | Memory: %.1f MB%s",
 				m.status.PID, changes, clears, m.errorCount, utils.FormatDuration(uptime),
-				m.root, filterDesc, pauseDesc, m.status.AllocMB),
+				m.root, filterDesc, pauseDesc, m.status.AllocMB, lintDesc),
 			Style: infoStyle,
 		})
 		if m.lastError != "" {
@@ -737,6 +759,8 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 				Style:     infoStyle,
 			})
 		}
+	case "lint":
+		return m.handleLint(parts)
 	case "twig:debug":
 		return m.handleTwigDebug(parts)
 
@@ -793,6 +817,51 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 			Style:     warnStyle,
 		})
 	}
+	return nil
+}
+
+// handleLint toggles linting for the current session.
+func (m *Model) handleLint(parts []string) tea.Cmd {
+	ctrl, ok := m.engineInfo.(LintController)
+	if !ok || !ctrl.LintAvailable() {
+		m.pushLocal(eventLine{
+			Timestamp: time.Now().Format("15:04:05"),
+			Content:   "Linting is not available for this session",
+			Style:     warnStyle,
+		})
+		return nil
+	}
+	if len(parts) == 1 {
+		state := "disabled"
+		if ctrl.LintEnabled() {
+			state = "enabled"
+		}
+		m.pushLocal(eventLine{
+			Timestamp: time.Now().Format("15:04:05"),
+			Content:   "Linting is " + state,
+			Style:     infoStyle,
+		})
+		return nil
+	}
+	if len(parts) != 2 || (parts[1] != "on" && parts[1] != "off") {
+		m.pushLocal(eventLine{
+			Timestamp: time.Now().Format("15:04:05"),
+			Content:   "Usage: lint on|off",
+			Style:     warnStyle,
+		})
+		return nil
+	}
+	enabled := parts[1] == "on"
+	ctrl.SetLintEnabled(enabled)
+	state := "disabled"
+	if enabled {
+		state = "enabled"
+	}
+	m.pushLocal(eventLine{
+		Timestamp: time.Now().Format("15:04:05"),
+		Content:   "Linting " + state + " for this session",
+		Style:     infoStyle,
+	})
 	return nil
 }
 
