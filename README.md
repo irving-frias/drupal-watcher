@@ -19,13 +19,13 @@ composer require --dev irving-frias/drupal-watcher
 vendor/bin/drupal-watcher help
 ```
 
-On first run, the PHP launcher downloads the correct binary for your OS/architecture from GitHub Releases. No compilation needed.
+On first run, the PHP launcher downloads the correct binary for your OS/architecture from GitHub Releases. No compilation needed. Downloads are verified against the SHA-256 checksum published with each release, and installation aborts if verification fails. Set `DRUPAL_WATCHER_VERSION=1.2.87` to pin a release. `DRUPAL_WATCHER_SKIP_CHECKSUM=1` disables verification only for legacy releases that do not publish checksums and is not recommended.
 
 > If `vendor/bin/drupal-watcher` doesn't exist (e.g. on Windows), use the full path: `vendor/irving-frias/drupal-watcher/bin/drupal-watcher`
 
 ### Manual download
 
-Download the binary for your platform from [GitHub Releases](https://github.com/irving-frias/drupal-watcher/releases), make it executable, and run it from your Drupal project root.
+Download the binary for your platform from [GitHub Releases](https://github.com/irving-frias/drupal-watcher/releases), make it executable, and run it from your Drupal project root. Each release includes per-asset `.sha256` files and a combined `SHA256SUMS` file for manual verification.
 
 ## Quick Start
 

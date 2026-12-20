@@ -112,6 +112,28 @@ jobs:
             cp "$f" assets/
           done
 
+      - name: Generate checksums
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          cd assets
+          for f in drupal-watcher-*; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *.sha256) continue ;;
+            esac
+            sha256sum "$f" > "$f.sha256"
+          done
+          : > SHA256SUMS
+          for f in drupal-watcher-*; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *.sha256) continue ;;
+            esac
+            sha256sum "$f" >> SHA256SUMS
+          done
+          LC_ALL=C sort -k2 -o SHA256SUMS SHA256SUMS
+          sha256sum -c SHA256SUMS
+
       - name: Create Release
         if: steps.check.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2

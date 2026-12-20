@@ -96,6 +96,20 @@ $archMap = [
 ];
 $goarch = $archMap[php_uname('m')] ?? php_uname('m');
 
+$supportedPlatforms = [
+	'linux-amd64'   => true,
+	'linux-arm64'   => true,
+	'darwin-amd64'  => true,
+	'darwin-arm64'  => true,
+	'windows-amd64' => true,
+];
+$platform = "{$goos}-{$goarch}";
+if (!isset($supportedPlatforms[$platform])) {
+	echo "Error: no prebuilt drupal-watcher binary for {$goos}/{$goarch}.\n";
+	echo "Download manually from https://github.com/{$repo}/releases or build from source.\n";
+	return;
+}
+
 $binaryName = "drupal-watcher-{$goos}-{$goarch}";
 $isWindows = $goos === 'windows';
 
@@ -129,30 +143,102 @@ if ($data === false) {
 	return;
 }
 
+$skipChecksum = filter_var(getenv('DRUPAL_WATCHER_SKIP_CHECKSUM'), FILTER_VALIDATE_BOOLEAN);
+if ($skipChecksum) {
+	echo "Warning: checksum verification disabled by DRUPAL_WATCHER_SKIP_CHECKSUM.\n";
+} else {
+	$checksumUrl = $url . '.sha256';
+	$checksumContext = stream_context_create([
+		'http' => [
+			'method' => 'GET',
+			'timeout' => 15,
+			'follow_location' => 1,
+			'header' => "Accept: text/plain\r\n",
+		],
+		'ssl' => [
+			'verify_peer' => true,
+			'verify_peer_name' => true,
+		],
+	]);
+	$checksumData = @file_get_contents($checksumUrl, false, $checksumContext);
+	$expectedHash = '';
+	if ($checksumData !== false) {
+		$parts = preg_split('/\s+/', trim($checksumData));
+		if (isset($parts[0])) {
+			$expectedHash = strtolower($parts[0]);
+		}
+	}
+	if (!preg_match('/^[a-f0-9]{64}$/', $expectedHash)) {
+		echo "Error: could not fetch a valid checksum from {$checksumUrl}\n";
+		echo "Refusing to install an unverified binary.\n";
+		echo "If you intentionally use a legacy release without checksums, set DRUPAL_WATCHER_SKIP_CHECKSUM=1.\n";
+		return;
+	}
+	$actualHash = hash('sha256', $data);
+	if (!hash_equals($expectedHash, $actualHash)) {
+		echo "Error: checksum mismatch for {$archiveName}.\n";
+		echo "  expected: {$expectedHash}\n";
+		echo "  actual:   {$actualHash}\n";
+		return;
+	}
+	echo "Checksum verified.\n";
+}
+
 if ($isWindows) {
 	if (!class_exists('ZipArchive')) {
 		echo "Error: Zip extension required. Unzip manually from: {$url}\n";
 		return;
 	}
-	$zipPath = $installDir . '/drupal-watcher-tmp.zip';
-	file_put_contents($zipPath, $data);
-	$zip = new ZipArchive;
-	if ($zip->open($zipPath) === true) {
-		$zip->extractTo($installDir, ['drupal-watcher-windows-amd64.exe']);
-		rename($installDir . '/drupal-watcher-windows-amd64.exe', $binaryPath);
-		$zip->close();
+	$tmpDir = $installDir . '/.drupal-watcher-tmp-' . getmypid();
+	$zipPath = $tmpDir . '/archive.zip';
+	if (!@mkdir($tmpDir, 0700, true) || file_put_contents($zipPath, $data) === false) {
+		@unlink($zipPath);
+		@rmdir($tmpDir);
+		echo "Error: failed to write temporary archive in {$tmpDir}\n";
+		return;
 	}
-	unlink($zipPath);
+	$zip = new ZipArchive;
+	$entry = $binaryName . '.exe';
+	$extracted = $tmpDir . '/' . $entry;
+	if ($zip->open($zipPath) === true) {
+		$zip->extractTo($tmpDir, [$entry]);
+		$zip->close();
+	} else {
+		@unlink($zipPath);
+		@rmdir($tmpDir);
+		echo "Error: failed to open downloaded archive {$archiveName}\n";
+		return;
+	}
+	if (!is_file($extracted) || !@rename($extracted, $binaryPath)) {
+		@unlink($extracted);
+		@unlink($zipPath);
+		@rmdir($tmpDir);
+		echo "Error: failed to install {$entry}\n";
+		return;
+	}
+	@unlink($zipPath);
+	@rmdir($tmpDir);
 } else {
 	$decompressed = gzdecode($data);
 	if ($decompressed === false) {
 		echo "Error: failed to decompress {$archiveName}\n";
 		return;
 	}
-	file_put_contents($binaryPath, $decompressed);
+	$tmpPath = $binaryPath . '.tmp-' . getmypid();
+	if (file_put_contents($tmpPath, $decompressed) === false) {
+		@unlink($tmpPath);
+		echo "Error: failed to write temporary binary {$tmpPath}\n";
+		return;
+	}
+	@chmod($tmpPath, 0755);
+	if (!@rename($tmpPath, $binaryPath)) {
+		@unlink($tmpPath);
+		echo "Error: failed to move temporary binary into place\n";
+		return;
+	}
 }
 
-chmod($binaryPath, 0755);
+@chmod($binaryPath, 0755);
 
 file_put_contents($installDir . '/.binary-version', $version);
 
