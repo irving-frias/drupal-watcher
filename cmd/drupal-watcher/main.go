@@ -24,7 +24,21 @@ import (
 )
 
 func main() {
-	args := os.Args[1:]
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run executes the CLI with signal handling and returns the process exit code.
+func run(args []string, stdout, stderr io.Writer) int {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	return runWithContext(ctx, args, stdout, stderr)
+}
+
+// runWithContext executes the CLI using ctx for cancellation and writes
+// output to stdout/stderr. It returns the process exit code.
+func runWithContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	headless := false
 	jsonOut := false
@@ -63,21 +77,20 @@ func main() {
 			if len(positional) > 1 {
 				root = positional[1]
 			}
-			runValidate(root, jsonOut)
-			return
+			return runValidate(root, jsonOut, stdout)
 		}
 		if arg == "--version" || arg == "-V" || arg == "version" {
-			fmt.Printf("drupal-watcher %s (go %s)\n", app.PkgVersion(), strings.TrimPrefix(runtime.Version(), "go"))
-			return
+			_, _ = fmt.Fprintf(stdout, "drupal-watcher %s (go %s)\n", app.PkgVersion(), strings.TrimPrefix(runtime.Version(), "go"))
+			return 0
 		}
 		if arg == "--help" || arg == "-h" || arg == "help" {
-			printUsage()
-			return
+			printUsage(stdout)
+			return 0
 		}
 	}
 
 	// Automatically fall back to headless output when stdout is not a terminal.
-	if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice == 0 {
+	if !isTerminal(stdout) {
 		headless = true
 	}
 
@@ -85,9 +98,6 @@ func main() {
 	if len(positional) > 0 && !strings.HasPrefix(positional[0], "-") && !isCommand(positional[0]) {
 		root = positional[0]
 	}
-
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 
 	i, err := app.Setup(
 		modules.RegisterConfig(root),
@@ -97,22 +107,22 @@ func main() {
 		uimod.Register,
 	)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Init: %v\n", err)
-		os.Exit(1)
+		_, _ = fmt.Fprintf(stderr, "Init: %v\n", err)
+		return 1
 	}
 
 	defer func() {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer shutdownCancel()
 		if err := app.Shutdown(i, shutdownCtx); err != nil {
-			fmt.Fprintf(os.Stderr, "Shutdown: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "Shutdown: %v\n", err)
 		}
 		_ = config.RemovePid(root)
 	}()
 
 	if err := config.WritePid(root); err != nil {
-		fmt.Fprintf(os.Stderr, "PID: %v\n", err)
-		return
+		_, _ = fmt.Fprintf(stderr, "PID: %v\n", err)
+		return 0
 	}
 
 	go health.Run(ctx)
@@ -133,36 +143,49 @@ func main() {
 	}
 	cancel()
 	if err != nil && err != context.Canceled {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
 	}
+	return 0
+}
+
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 func isCommand(s string) bool {
 	return s == "start" || s == "watch" || s == "validate"
 }
 
-func runValidate(root string, jsonOut bool) {
+func runValidate(root string, jsonOut bool, stdout io.Writer) int {
 	result := validate.Validate(root)
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
+		enc := json.NewEncoder(stdout)
 		enc.SetEscapeHTML(false)
 		_ = enc.Encode(result)
 	} else {
+		success := pterm.Success.WithWriter(stdout)
+		failure := pterm.Error.WithWriter(stdout)
 		for _, e := range result.Entries {
 			if e.OK {
-				pterm.Success.Printfln("  %s: %s", e.Field, e.Message)
+				success.Printfln("  %s: %s", e.Field, e.Message)
 			} else {
-				pterm.Error.Printfln("  %s: %s", e.Field, e.Message)
+				failure.Printfln("  %s: %s", e.Field, e.Message)
 			}
 		}
 	}
 	if !result.Pass {
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
-func printUsage() {
-	fmt.Println(`Drupal Watcher — file watcher with auto drush cache clears
+func printUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, `Drupal Watcher — file watcher with auto drush cache clears
 
 Usage:
   drupal-watcher [root]          Start watching (default: .)

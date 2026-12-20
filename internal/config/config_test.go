@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -525,5 +526,190 @@ func TestGetPidFile(t *testing.T) {
 	base := filepath.Base(path)
 	if len(base) < 20 || base[:16] != ".drupal-watcher-" || base[len(base)-4:] != ".pid" {
 		t.Errorf("unexpected pid filename: %s", base)
+	}
+}
+
+func copyConfigFixture(t *testing.T, name string) string {
+	t.Helper()
+	src := filepath.Join("testdata", name)
+	dst := t.TempDir()
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0755)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm())
+	})
+	if err != nil {
+		t.Fatalf("copy fixture %s: %v", name, err)
+	}
+	return dst
+}
+
+func TestLoadConfigDrupalVersionFixtures(t *testing.T) {
+	cases := []struct {
+		fixture        string
+		drupalRoot     string
+		drushCommand   string
+		route          string
+		expectRecipes  bool
+		expectTplRoute bool
+	}{
+		{"drupal7", ".", "cc all", "sites/all/modules/custom", false, true},
+		{"drupal8", "web", "cr", "web/modules/custom", true, false},
+		{"drupal9", "web", "cr", "web/modules/custom", true, false},
+		{"drupal10", "web", "cr", "web/modules/custom", true, false},
+		{"drupal11", "web", "cr", "web/modules/custom", true, false},
+		{"drupal12", "web", "cr", "web/modules/custom", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.fixture, func(t *testing.T) {
+			root := copyConfigFixture(t, tc.fixture)
+			m := config.NewManager()
+			cfg, err := m.LoadConfig(root)
+			if err != nil {
+				t.Fatalf("LoadConfig: %v", err)
+			}
+			if cfg.DrupalRoot == nil || *cfg.DrupalRoot != tc.drupalRoot {
+				t.Fatalf("drupalRoot = %v, want %q", cfg.DrupalRoot, tc.drupalRoot)
+			}
+			if cfg.DrushCommand != tc.drushCommand {
+				t.Errorf("drushCommand = %q, want %q", cfg.DrushCommand, tc.drushCommand)
+			}
+			if !containsString(cfg.Routes, tc.route) {
+				t.Errorf("expected route %q in %v", tc.route, cfg.Routes)
+			}
+			hasRecipes := containsString(cfg.Routes, "web/recipes") || containsString(cfg.Routes, "recipes")
+			if hasRecipes != tc.expectRecipes {
+				t.Errorf("recipes route presence = %v, want %v (routes=%v)", hasRecipes, tc.expectRecipes, cfg.Routes)
+			}
+			_, hasTplPattern := cfg.CommandsPerPattern[".tpl.php"]
+			if hasTplPattern != tc.expectTplRoute {
+				t.Errorf(".tpl.php command presence = %v, want %v", hasTplPattern, tc.expectTplRoute)
+			}
+			if tc.expectTplRoute && cfg.CommandsPerPattern[".tpl.php"] != "cc theme-registry" {
+				t.Errorf("expected Drupal 7 .tpl.php command, got %q", cfg.CommandsPerPattern[".tpl.php"])
+			}
+			if !tc.expectTplRoute && cfg.CommandsPerPattern[".module"] != "cc plugin" {
+				t.Errorf("expected modern .module command, got %q", cfg.CommandsPerPattern[".module"])
+			}
+			if cfg.LintCommands[".php"] != "php -l" || cfg.LintTimeoutMs != 30000 {
+				t.Errorf("expected merged lint defaults, got %q timeout %d", cfg.LintCommands[".php"], cfg.LintTimeoutMs)
+			}
+		})
+	}
+}
+
+func TestGetDefaultConfigDrupalVersionFixtures(t *testing.T) {
+	cases := []struct {
+		fixture       string
+		wantDrush     string
+		wantPattern   string
+		wantCommand   string
+		expectRecipes bool
+	}{
+		{"drupal7", "cc all", ".tpl.php", "cc theme-registry", false},
+		{"drupal8", "cr", ".html.twig", "cc render", true},
+		{"drupal9", "cr", ".html.twig", "cc render", true},
+		{"drupal10", "cr", ".html.twig", "cc render", true},
+		{"drupal11", "cr", ".html.twig", "cc render", true},
+		{"drupal12", "cr", ".html.twig", "cc render", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.fixture, func(t *testing.T) {
+			root := copyConfigFixture(t, tc.fixture)
+			m := config.NewManager()
+			cfg := m.GetDefaultConfig(root)
+			if cfg.DrushCommand != tc.wantDrush {
+				t.Errorf("drushCommand = %q, want %q", cfg.DrushCommand, tc.wantDrush)
+			}
+			if !containsString(cfg.Patterns, tc.wantPattern) {
+				t.Errorf("expected pattern %q in %v", tc.wantPattern, cfg.Patterns)
+			}
+			if got := cfg.CommandsPerPattern[tc.wantPattern]; got != tc.wantCommand {
+				t.Errorf("commandsPerPattern[%q] = %q, want %q", tc.wantPattern, got, tc.wantCommand)
+			}
+			hasRecipes := containsString(cfg.Routes, "web/recipes") || containsString(cfg.Routes, "recipes")
+			if hasRecipes != tc.expectRecipes {
+				t.Errorf("recipes route presence = %v, want %v (routes=%v)", hasRecipes, tc.expectRecipes, cfg.Routes)
+			}
+		})
+	}
+}
+
+func TestLoadConfigMigratesLegacyYAMLFixture(t *testing.T) {
+	root := copyConfigFixture(t, "migration")
+	m := config.NewManager()
+	cfg, err := m.LoadConfig(root)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Debounce != 500 {
+		t.Errorf("expected debounce 500 preserved, got %d", cfg.Debounce)
+	}
+	if got := cfg.CommandsPerPattern[".html.twig"]; got != "cc render" {
+		t.Errorf("expected cc twig migrated to cc render, got %q", got)
+	}
+	if got := cfg.CommandsPerPattern[".module"]; got != "cr" {
+		t.Errorf("expected cc all migrated to cr, got %q", got)
+	}
+	if got := cfg.CommandsPerPattern[".twig"]; got != "cc render" {
+		t.Errorf("expected default .twig command merged, got %q", got)
+	}
+}
+
+func TestLoadConfigJSONMigrationPersists(t *testing.T) {
+	tmp := t.TempDir()
+	legacy := `{
+  "routes": ["docroot/modules/custom"],
+  "patterns": [".html.twig"],
+  "debounce": 400,
+  "commandsPerPattern": {
+    ".html.twig": "cc twig"
+  }
+}`
+	jsonPath := filepath.Join(tmp, "watcher.config.json")
+	if err := os.WriteFile(jsonPath, []byte(legacy), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := config.NewManager()
+	cfg, err := m.LoadConfig(tmp)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if got := cfg.CommandsPerPattern[".html.twig"]; got != "cc render" {
+		t.Errorf("expected migrated command in memory, got %q", got)
+	}
+	data, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"cc render"`) || strings.Contains(string(data), `"cc twig"`) {
+		t.Errorf("expected migrated command persisted to JSON config, got:\n%s", data)
+	}
+
+	m2 := config.NewManager()
+	reloaded, err := m2.LoadConfig(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.CommandsPerPattern[".html.twig"]; got != "cc render" {
+		t.Errorf("expected migrated command after reload, got %q", got)
 	}
 }

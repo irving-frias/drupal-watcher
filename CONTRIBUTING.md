@@ -4,59 +4,55 @@ Thanks for your interest in contributing to Drupal Watcher.
 
 ## Getting started
 
-Requires Go 1.25+. Clone the repo and run:
+Requires Go 1.26+. Clone the repo and run:
 
 ```bash
 go test -count=1 ./...
+go test -race -count=1 ./...
 go vet ./...
+golangci-lint run ./...
 go build -o drupal-watcher ./cmd/drupal-watcher
 ```
 
 ## Architecture
 
-See [Architecture section in README.md](README.md#architecture) for the hexagonal (ports & adapters) layout and the module system.
+See the [Architecture section in README.md](README.md#architecture) for the ports & adapters layout, DI container, and EventBus flow.
 
 Key points:
 
 - `cmd/drupal-watcher/` — production binary entry point
-- `cmd/modular/` — modular dev binary with DI container + module system
-- `pkg/core/` — domain interfaces (`Watcher`, `CommandExecutor`, etc.)
-- `pkg/adapters/` — adapter implementations
-- `internal/app/` — module system (`Container`, `Module` interface, lifecycle)
-- `internal/app/modules/` — built-in modules
-- `internal/app/eventbus/` — pub/sub event bus for decoupling modules
+- `internal/app/` — DI setup via `samber/do/v2`, EventBus, module registration and lifecycle
+- `internal/app/modules/` — orchestrator and UI modules; config/watcher/executor services are registered in `modules/register.go`
+- `pkg/core/` — domain interfaces (`Watcher`, `CommandExecutor`, `EventFilter`, `LintChecker`) and models
+- `pkg/adapters/` — adapter implementations (fsnotify, polling, hybrid watchers, drush executor, lint checkers, filters)
+- `internal/config/`, `internal/drupal/`, `internal/drush/`, `internal/validate/`, `internal/ui/` — config, detection, execution, validation, and TUI
 
 ## Adding a feature
 
-New functionality should use the module system (`internal/app/`) with the `app.Module` interface when possible:
+New services should be registered with `samber/do/v2` from a module `Register(i do.Injector) error` function (see `internal/app/modules/register.go` and `internal/app/modules/orchestrator/register.go`):
 
 ```go
-type Module interface {
-    Name() string
-    DependsOn() []Module
-    Init(container *Container) error
-    Start(ctx context.Context) error
-    Stop(ctx context.Context) error
-}
+do.ProvideValue(i, service)
 ```
 
-See the [Module System docs in README.md](README.md#module-system-for-developers) for examples (notifications module, custom executor, etc.).
+Dependencies are resolved with `do.MustInvoke[T](i)`. Long-running services implement `Shutdowner` / `Shutdown()` so `app.Shutdown` can stop them gracefully. New consumers should subscribe to EventBus topics rather than depending on other modules directly.
 
 ## Guidelines
 
 - **All user-facing messages in English**
-- Functions accept optional `root` parameter for testability (defaults to `os.Getwd()`)
-- Use `Get*` prefix for interface methods to avoid naming conflict with struct fields
+- Functions accept an optional `root` parameter for testability (defaults to `os.Getwd()`)
+- Use the `Get*` prefix for interface methods to avoid conflicts with struct fields
 - Caches are per-root via `map[string]*cacheEntry`; use `InvalidateConfigCache(root)` to reset
-- Interface method names use `Get*` prefix
-- New modules subscribe to EventBus topics rather than depending on other modules directly
+- Tests live next to the code as `_test.go` files; use `testdata/` fixtures where needed
 
 ## Before submitting
 
 1. Run `go vet ./...` — no warnings
-2. Run `go test -count=1 ./...` — all tests pass
-3. If you added a flag, update the CLI docs in README.md
-4. If you added a config field, update the config docs in README.md
+2. Run `golangci-lint run ./...` — 0 issues
+3. Run `go test -race -count=1 ./...` — all tests pass
+4. Run `./scripts/project_map.sh` and commit `project_map.md` if the source tree changed
+5. If you added a flag, update the CLI docs in `README.md` and `docs/CLI.md`
+6. If you added a config field, update the config docs in `README.md`
 
 ## Commit style
 

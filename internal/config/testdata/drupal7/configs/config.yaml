@@ -1,0 +1,16 @@
+routes:
+  - sites/all/modules/custom
+  - sites/all/themes/custom
+patterns:
+  - .tpl.php
+  - .php
+  - .module
+  - .css
+  - .js
+drupalRoot: .
+commandsPerPattern:
+  .tpl.php: cc theme-registry
+  .module: cc registry
+  .php: cc registry
+  .css: cc css-js
+  .js: cc css-js

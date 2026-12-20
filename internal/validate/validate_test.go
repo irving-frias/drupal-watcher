@@ -145,3 +145,106 @@ func TestValidate_NoConfig(t *testing.T) {
 		t.Error("expected at least some entries")
 	}
 }
+
+func TestValidateInvalidConfigEntriesAndJSONStable(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "configs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `routes:
+  - web/modules/missing
+drupalRoot: web
+commandsPerPattern:
+  .php: rm -rf
+lintCommands:
+  php: php -l
+  .php: ./vendor/bin/missing {file}
+postClearCommands:
+  - "echo 'unterminated"
+`
+	if err := os.WriteFile(filepath.Join(root, "configs", "config.yaml"), []byte(cfg), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	result := Validate(root)
+	if result.Pass {
+		t.Fatal("expected validation to fail for invalid fixture")
+	}
+
+	wants := map[string]string{
+		"drupalRoot":               "Not found",
+		"routes[0]":                "Not found",
+		"commandsPerPattern[.php]": "Unknown command",
+		"lintCommands[php]":        "Invalid lint extension",
+		"lintCommands[.php]":       "Lint command not found",
+	}
+	if _, err := exec.LookPath("sh"); err == nil {
+		wants["postClearCommands[0]"] = "Invalid shell syntax"
+	}
+	byField := make(map[string]Entry, len(result.Entries))
+	for _, entry := range result.Entries {
+		byField[entry.Field] = entry
+	}
+	for field, wantMsg := range wants {
+		entry, ok := byField[field]
+		if !ok {
+			t.Errorf("missing entry for %q in %+v", field, result.Entries)
+			continue
+		}
+		if entry.OK {
+			t.Errorf("expected %q to fail, got %+v", field, entry)
+		}
+		if !strings.Contains(entry.Message, wantMsg) {
+			t.Errorf("entry %q message = %q, want containing %q", field, entry.Message, wantMsg)
+		}
+	}
+	if summary, ok := byField["summary"]; !ok || summary.OK || summary.Message != "Some checks failed" {
+		t.Errorf("unexpected summary entry: %+v", summary)
+	}
+
+	b1, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b1) != string(b2) {
+		t.Fatalf("JSON output is not deterministic:\n%s\n%s", b1, b2)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b1, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) != 2 {
+		t.Fatalf("expected only pass and entries keys, got %s", b1)
+	}
+	if _, ok := raw["pass"]; !ok {
+		t.Errorf("missing pass key: %s", b1)
+	}
+	if _, ok := raw["entries"]; !ok {
+		t.Errorf("missing entries key: %s", b1)
+	}
+
+	var decoded Result
+	if err := json.Unmarshal(b1, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Pass != result.Pass || len(decoded.Entries) != len(result.Entries) {
+		t.Fatalf("round-trip mismatch: %+v vs %+v", decoded, result)
+	}
+	for i := range result.Entries {
+		if decoded.Entries[i] != result.Entries[i] {
+			t.Errorf("entry %d changed after round-trip: %+v vs %+v", i, decoded.Entries[i], result.Entries[i])
+		}
+	}
+	reencoded, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(reencoded) != string(b1) {
+		t.Errorf("JSON shape not stable after round-trip:\n%s\n%s", b1, reencoded)
+	}
+}

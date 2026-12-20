@@ -85,6 +85,8 @@ The watcher opens the TUI for both `start` and `watch`.
 | `--help` / `-h`        | Show help                                        |
 | `--version` / `-V`     | Show version and Go runtime                      |
 
+See [docs/CLI.md](docs/CLI.md) for the complete CLI contract (flags, exit codes, plain-text/NDJSON event schema, and `validate --json`).
+
 ### Headless mode
 
 When stdout is not a terminal, or when `--no-tui`/`--json` is passed, the watcher skips the TUI and streams events as plain text or NDJSON (one JSON object per line) — useful for CI, Docker, and scripted workflows:
@@ -598,8 +600,11 @@ The orchestrator (`internal/app/modules/orchestrator/engine.go`) runs the centra
 
 ```bash
 go test -count=1 ./...
+go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
 go vet ./...
+golangci-lint run ./...
 go build -o drupal-watcher ./cmd/drupal-watcher
+./scripts/project_map.sh
 ```
 
 ### Cross-compilation

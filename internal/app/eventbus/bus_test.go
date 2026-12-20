@@ -74,3 +74,22 @@ func TestConcurrentSubscribe(t *testing.T) {
 		t.Errorf("expected 20 handlers, got %d", got)
 	}
 }
+
+func TestSubscriberCount(t *testing.T) {
+	bus := eventbus.New()
+	if got := bus.SubscriberCount("topic"); got != 0 {
+		t.Fatalf("expected 0 subscribers, got %d", got)
+	}
+	bus.Subscribe("topic", func(any) {})
+	bus.Subscribe("topic", func(any) {})
+	bus.Subscribe("other", func(any) {})
+	if got := bus.SubscriberCount("topic"); got != 2 {
+		t.Errorf("expected 2 subscribers for topic, got %d", got)
+	}
+	if got := bus.SubscriberCount("other"); got != 1 {
+		t.Errorf("expected 1 subscriber for other, got %d", got)
+	}
+	if got := bus.SubscriberCount("missing"); got != 0 {
+		t.Errorf("expected 0 subscribers for missing, got %d", got)
+	}
+}

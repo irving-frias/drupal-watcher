@@ -1,0 +1,7 @@
+routes:
+  - web/modules/custom
+  - web/themes/custom
+patterns:
+  - .php
+  - .module
+drupalRoot: web

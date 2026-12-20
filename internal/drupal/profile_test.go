@@ -146,3 +146,28 @@ func TestDefaultDrushBase(t *testing.T) {
 		t.Fatalf("expected empty, got %q", got)
 	}
 }
+
+func TestDetectVersionFixturesDrupal7To12(t *testing.T) {
+	cases := []struct {
+		fixture string
+		version string
+		major   int
+	}{
+		{"drupal7", "7.103", 7},
+		{"drupal8", "8.9", 8},
+		{"drupal9", "9.5.11", 9},
+		{"drupal10", "10.4.1", 10},
+		{"drupal11", "11.2.1", 11},
+		{"drupal12", "12.0.0", 12},
+	}
+	for _, tc := range cases {
+		t.Run(tc.fixture, func(t *testing.T) {
+			ResetCache()
+			p := Detect(filepath.Join("testdata", tc.fixture))
+			if p.Version != tc.version || p.Major != tc.major {
+				t.Fatalf("Detect(%s) = version %q major %d, want version %q major %d",
+					tc.fixture, p.Version, p.Major, tc.version, tc.major)
+			}
+		})
+	}
+}

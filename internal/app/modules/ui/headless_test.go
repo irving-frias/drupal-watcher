@@ -1,11 +1,14 @@
 package ui
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/irving-frias/drupal-watcher/internal/app/eventbus"
 	"github.com/irving-frias/drupal-watcher/pkg/core"
 )
 
@@ -75,4 +78,231 @@ func TestFormatEventJSON(t *testing.T) {
 	if !strings.Contains(errOut, `"type":"error"`) || !strings.Contains(errOut, `"error":"lint failed"`) {
 		t.Errorf("unexpected error JSON: %s", errOut)
 	}
+}
+
+func waitHeadlessSubscribed(t *testing.T, bus *eventbus.EventBus) {
+	t.Helper()
+	waitFor(t, time.Second, func() bool {
+		return bus.SubscriberCount(eventbus.TopicFileChange) >= 1 &&
+			bus.SubscriberCount(eventbus.TopicCacheClear) >= 1 &&
+			bus.SubscriberCount(eventbus.TopicError) >= 1
+	})
+}
+
+func TestRunHeadlessOnPlainTextContract(t *testing.T) {
+	bus := eventbus.New()
+	out := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- RunHeadlessOn(ctx, bus, out, false) }()
+	waitHeadlessSubscribed(t, bus)
+
+	ts := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
+	bus.Publish(eventbus.TopicFileChange, "ignored non-event payload")
+	bus.Publish(eventbus.TopicFileChange, core.EngineEvent{
+		Type:      core.EngineEventType(99),
+		Timestamp: ts,
+	})
+	bus.Publish(eventbus.TopicFileChange, core.EngineEvent{
+		Type:      core.EventChange,
+		File:      "web/modules/custom/foo/foo.php",
+		Timestamp: ts,
+	})
+	bus.Publish(eventbus.TopicFileChange, core.EngineEvent{
+		Type:      core.EventChange,
+		File:      "last.php",
+		Changes:   3,
+		Timestamp: ts,
+	})
+	bus.Publish(eventbus.TopicCacheClear, core.EngineEvent{
+		Type:      core.EventCacheClear,
+		Commands:  "cc plugin",
+		SiteName:  "site1",
+		ExitCode:  0,
+		Duration:  312 * time.Millisecond,
+		Stderr:    "warn one\nwarn two\n",
+		Timestamp: ts,
+	})
+	bus.Publish(eventbus.TopicError, core.EngineEvent{
+		Type:      core.EventError,
+		File:      "bad.php",
+		Error:     errors.New("syntax error"),
+		Timestamp: ts,
+	})
+
+	wantLines := []string{
+		"[15:04:05] change web/modules/custom/foo/foo.php",
+		"[15:04:05] change 3 files (last: last.php)",
+		"[15:04:05] clear drush cc plugin [site1] (312ms, exit 0)",
+		"  warn one",
+		"  warn two",
+		"[15:04:05] error bad.php: syntax error",
+	}
+	waitFor(t, time.Second, func() bool {
+		return strings.Count(strings.TrimRight(out.String(), "\n"), "\n")+1 >= len(wantLines)
+	})
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunHeadlessOn returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("RunHeadlessOn did not stop after cancel")
+	}
+	gotLines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if len(gotLines) != len(wantLines) {
+		t.Fatalf("got %d lines, want %d:\n%s", len(gotLines), len(wantLines), out.String())
+	}
+	for i := range wantLines {
+		if gotLines[i] != wantLines[i] {
+			t.Errorf("line %d = %q, want %q", i, gotLines[i], wantLines[i])
+		}
+	}
+}
+
+func TestRunHeadlessOnNDJSONContract(t *testing.T) {
+	bus := eventbus.New()
+	out := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- RunHeadlessOn(ctx, bus, out, true) }()
+	waitHeadlessSubscribed(t, bus)
+
+	ts := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
+	bus.Publish(eventbus.TopicFileChange, core.EngineEvent{
+		Type:      core.EventChange,
+		File:      "web/modules/custom/foo/foo.php",
+		Changes:   2,
+		Timestamp: ts,
+	})
+	bus.Publish(eventbus.TopicCacheClear, core.EngineEvent{
+		Type:      core.EventCacheClear,
+		Commands:  "cc plugin",
+		SiteName:  "site1",
+		ExitCode:  0,
+		Duration:  12 * time.Millisecond,
+		Stderr:    "rebuilt\n",
+		Timestamp: ts,
+	})
+	bus.Publish(eventbus.TopicError, core.EngineEvent{
+		Type:      core.EventError,
+		Error:     errors.New("lint failed"),
+		Timestamp: ts,
+	})
+
+	waitFor(t, time.Second, func() bool {
+		return strings.Count(strings.TrimRight(out.String(), "\n"), "\n")+1 >= 3
+	})
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunHeadlessOn returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("RunHeadlessOn did not stop after cancel")
+	}
+
+	raw := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(raw) != 3 {
+		t.Fatalf("expected 3 NDJSON lines, got %d:\n%s", len(raw), out.String())
+	}
+	var events []headlessEvent
+	for _, line := range raw {
+		var evt headlessEvent
+		if err := json.Unmarshal([]byte(line), &evt); err != nil {
+			t.Fatalf("invalid NDJSON line %q: %v", line, err)
+		}
+		events = append(events, evt)
+	}
+	if events[0].Type != "change" || events[0].File != "web/modules/custom/foo/foo.php" ||
+		events[0].Changes != 2 || events[0].Time != "2026-01-02T15:04:05Z" {
+		t.Errorf("unexpected change event: %+v", events[0])
+	}
+	if events[1].Type != "clear" || events[1].Commands != "cc plugin" ||
+		events[1].Site != "site1" || events[1].ExitCode != 0 ||
+		events[1].DurationMs != 12 || events[1].Stderr != "rebuilt" {
+		t.Errorf("unexpected clear event: %+v", events[1])
+	}
+	if events[2].Type != "error" || events[2].Error != "lint failed" {
+		t.Errorf("unexpected error event: %+v", events[2])
+	}
+}
+
+type failingWriter struct {
+	err   error
+	calls int
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	w.calls++
+	return 0, w.err
+}
+
+func TestRunHeadlessOnWriterErrorStops(t *testing.T) {
+	for _, jsonMode := range []bool{false, true} {
+		t.Run(map[bool]string{false: "text", true: "json"}[jsonMode], func(t *testing.T) {
+			bus := eventbus.New()
+			errWrite := errors.New("write failed")
+			writer := &failingWriter{err: errWrite}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			done := make(chan error, 1)
+			go func() { done <- RunHeadlessOn(ctx, bus, writer, jsonMode) }()
+			waitHeadlessSubscribed(t, bus)
+
+			bus.Publish(eventbus.TopicFileChange, core.EngineEvent{
+				Type:      core.EventChange,
+				File:      "a.php",
+				Timestamp: time.Now(),
+			})
+			select {
+			case err := <-done:
+				if !errors.Is(err, errWrite) {
+					t.Fatalf("expected writer error, got %v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("RunHeadlessOn did not return after writer error")
+			}
+			if writer.calls != 1 {
+				t.Errorf("expected 1 write attempt, got %d", writer.calls)
+			}
+		})
+	}
+}
+
+func TestRunHeadlessOnContextCancel(t *testing.T) {
+	t.Run("already canceled with nil bus", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		out := &syncBuffer{}
+		if err := RunHeadlessOn(ctx, nil, out, false); err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+		if out.String() != "" {
+			t.Fatalf("expected no output, got %q", out.String())
+		}
+	})
+
+	t.Run("canceled while waiting with nil bus", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		out := &syncBuffer{}
+		done := make(chan error, 1)
+		go func() { done <- RunHeadlessOn(ctx, nil, out, true) }()
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("expected nil error, got %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("RunHeadlessOn did not stop after cancel")
+		}
+	})
 }

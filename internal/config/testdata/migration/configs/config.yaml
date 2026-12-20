@@ -1,0 +1,10 @@
+# legacy commands kept for migration coverage
+routes:
+  - docroot/modules/custom
+patterns:
+  - .html.twig
+  - .module
+debounce: 500
+commandsPerPattern:
+  .html.twig: cc twig
+  .module: cc all

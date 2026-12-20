@@ -30,6 +30,13 @@ func (b *EventBus) Subscribe(topic string, handler func(any)) {
 	b.mu.Unlock()
 }
 
+// SubscriberCount returns the number of handlers registered for topic.
+func (b *EventBus) SubscriberCount(topic string) int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return len(b.handlers[topic])
+}
+
 const (
 	TopicFileChange = "file.change"
 	TopicCacheClear = "cache.clear"
