@@ -70,8 +70,9 @@ jobs:
           drupalRoot: web
           drushCmd: "$CI_ROOT/vendor/bin/drush"
           EOF
-          go build -o "$CI_ROOT/drupal-watcher" ./cmd/drupal-watcher
-          "$CI_ROOT/drupal-watcher" version | grep -q '^drupal-watcher '
+          EXPECTED_VERSION=$(jq -r '.extra["drupal-watcher-version"] // "1.0.0"' composer.json)
+          go build -ldflags "-X github.com/irving-frias/drupal-watcher/internal/app.buildVersion=${EXPECTED_VERSION}" -o "$CI_ROOT/drupal-watcher" ./cmd/drupal-watcher
+          (cd "$CI_ROOT" && ./drupal-watcher version) | grep -q "^drupal-watcher ${EXPECTED_VERSION} (go "
           "$CI_ROOT/drupal-watcher" help | grep -q 'Usage:'
           PATH="$CI_ROOT/bin:$PATH" "$CI_ROOT/drupal-watcher" validate "$CI_ROOT" --json > "$CI_ROOT/validate.json"
           jq -e '.pass == true' "$CI_ROOT/validate.json" > /dev/null
@@ -110,10 +111,11 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
+          LDFLAGS="-X github.com/irving-frias/drupal-watcher/internal/app.buildVersion=${{ steps.version.outputs.version }}"
           if [ "${{ matrix.goos }}" = "windows" ]; then
-            go build -o "drupal-watcher-${{ matrix.goos }}-${{ matrix.goarch }}.exe" ./cmd/drupal-watcher
+            go build -ldflags "$LDFLAGS" -o "drupal-watcher-${{ matrix.goos }}-${{ matrix.goarch }}.exe" ./cmd/drupal-watcher
           else
-            go build -o "drupal-watcher-${{ matrix.goos }}-${{ matrix.goarch }}" ./cmd/drupal-watcher
+            go build -ldflags "$LDFLAGS" -o "drupal-watcher-${{ matrix.goos }}-${{ matrix.goarch }}" ./cmd/drupal-watcher
           fi
 
       - name: Package (unix)
@@ -126,12 +128,20 @@ jobs:
         run: |
           zip "drupal-watcher-windows-${{ matrix.goarch }}.zip" "drupal-watcher-windows-${{ matrix.goarch }}.exe"
 
-      - name: Upload artifact
+      - name: Upload artifact (unix)
+        if: matrix.goos != 'windows'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: drupal-watcher-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: |
-            drupal-watcher-${{ matrix.goos }}-${{ matrix.goarch }}.*
+          path: drupal-watcher-${{ matrix.goos }}-${{ matrix.goarch }}.gz
+          compression-level: 0
+
+      - name: Upload artifact (windows)
+        if: matrix.goos == 'windows'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: drupal-watcher-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: drupal-watcher-windows-${{ matrix.goarch }}.zip
           compression-level: 0
 
   release:
@@ -163,14 +173,30 @@ jobs:
         if: steps.check.outputs.exists == 'false'
         with:
           path: artifacts
+          pattern: drupal-watcher-*
 
       - name: Collect assets
         if: steps.check.outputs.exists == 'false'
         run: |
           mkdir -p assets
-          find artifacts -type f | while read f; do
-            cp "$f" assets/
+          find artifacts -type f \( -name '*.gz' -o -name '*.zip' \) -exec cp {} assets/ \;
+          for f in \
+            drupal-watcher-darwin-amd64.gz \
+            drupal-watcher-darwin-arm64.gz \
+            drupal-watcher-linux-amd64.gz \
+            drupal-watcher-linux-arm64.gz \
+            drupal-watcher-windows-amd64.zip; do
+            if [ ! -f "assets/$f" ]; then
+              echo "Missing release asset: $f"
+              exit 1
+            fi
           done
+          count=$(find assets -type f | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "Expected 5 release assets, found $count:"
+            find assets -type f
+            exit 1
+          fi
 
       - name: Generate checksums
         if: steps.check.outputs.exists == 'false'

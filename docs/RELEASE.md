@@ -25,6 +25,13 @@ released and push `main`. The release job uses that value as the tag name,
 release title (`drupal-watcher <version>`), download path, and post-release
 patch bump source.
 
+Release builds inject the version into the binary with
+`-ldflags "-X github.com/irving-frias/drupal-watcher/internal/app.buildVersion=<version>"`.
+As a result, a downloaded binary reports the release tag from
+`drupal-watcher version` even when it runs outside a Composer project root.
+Local builds without `-ldflags` fall back to reading `composer.json` in the
+current directory.
+
 ## Workflow stages
 
 1. **test** (Ubuntu, Go 1.26, PHP 8.1)
@@ -40,18 +47,22 @@ patch bump source.
      `php bin/install_test.php`.
 2. **build** (matrix)
    - Builds `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and
-     `windows/amd64` with `CGO_ENABLED=0`.
+     `windows/amd64` with `CGO_ENABLED=0` and the release version injected via
+     `-ldflags`.
    - Unix targets are gzip-compressed to `drupal-watcher-<os>-<arch>.gz`;
-     Windows is zipped to `drupal-watcher-windows-amd64.zip`.
+     Windows is zipped to `drupal-watcher-windows-amd64.zip`. Only the
+     compressed archives are uploaded as artifacts.
    - Artifacts are uploaded and downloaded by the release job.
 3. **release**
    - Skipped when the actor is `github-actions[bot]` so the automatic bump commit
      does not trigger another release.
    - Checks whether the tag already exists before doing any release work.
-   - Generates a `.sha256` file for every non-checksum asset and a sorted
-     `SHA256SUMS` file, then verifies `sha256sum -c SHA256SUMS`.
+   - Downloads only `drupal-watcher-*` artifacts (coverage stays a CI artifact)
+     and verifies that exactly the five expected archives are present.
+   - Generates a `.sha256` file for every archive and a sorted `SHA256SUMS` file,
+     then verifies `sha256sum -c SHA256SUMS`.
    - Creates the tag and GitHub release with `softprops/action-gh-release` and
-     attaches all assets.
+     attaches all archives, their checksums, and `SHA256SUMS`.
    - Bumps the patch version in `composer.json`, commits it as
      `chore: bump version to <next>`, rebases on `origin/main`, and pushes.
 
@@ -89,14 +100,15 @@ php bin/install_test.php
 
 1. Confirm the `Build` run is green, including the `test`, all five `build`
    jobs, and `release`.
-2. Check the release page lists the five archives, each `.sha256`, and
-   `SHA256SUMS`.
+2. Check the release page lists exactly the five archives, each `.sha256`, and
+   `SHA256SUMS` (11 assets total).
 3. Verify the automatic `chore: bump version to <next>` commit landed on `main`.
 4. Optionally verify a manual download:
 
    ```bash
    sha256sum -c SHA256SUMS
-   DRUPAL_WATCHER_VERSION=1.2.94 vendor/bin/drupal-watcher version
+   ./drupal-watcher version   # prints drupal-watcher <tag> (go <version>)
+   DRUPAL_WATCHER_VERSION=1.2.96 vendor/bin/drupal-watcher version
    ```
 
 See [PERFORMANCE.md](PERFORMANCE.md) for benchmark commands and results, and

@@ -63,6 +63,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `docs/CLI.md` — CLI contract: commands, flags, exit codes, plain/NDJSON event schema, and `validate --json` output
 - `docs/PERFORMANCE.md` — Benchmark commands, before/after results, and lint lookup index design notes
 - `docs/RELEASE.md` — Version source of truth, CI build/release stages, checksums, installer verification, and post-release checklist
+- `internal/app/version.go` — `PkgVersion()` returns the version injected at build time (`-ldflags -X ...internal/app.buildVersion=...`) or falls back to `composer.json`; release binaries report the tag outside a project root
 - `internal/xdebug/detect.go` — Xdebug detection and disable helper
 - `pkg/core/` — Domain interfaces (`Watcher`, `CommandExecutor`, `EventFilter`, `LintChecker`) and models
 - `pkg/adapters/` — Adapter implementations (fsnotify, polling_watcher, hybrid_watcher, drush_executor, regex_filter, php_lint, phpcs_lint, yaml_lint, yaml_schema, command_lint, lint_cache, slog_logger)
@@ -106,7 +107,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `postClearCommands` run via shell after a successful clear; `validate` checks shell syntax when `sh` is available.
 - Hot-path helpers stay allocation-free where practical (`EventBus.Publish`, `PatternFilter.ShouldProcess`, Engine lint lookup); `resolveCommand` uses a single pass with no per-call sort. Re-run benchmarks before committing performance-sensitive changes and update `docs/PERFORMANCE.md`.
 - `Engine.lintCheckerForFile` caches its `lintCheckerIndex` with `sync.Once`; configure `LintCheckers` before starting the engine rather than mutating it afterwards.
-- **Releases**: before each release, update `composer.json` → `extra.drupal-watcher-version`. The `build.yml` workflow reads that version, builds all platforms, generates `.sha256` files + `SHA256SUMS`, creates the tag/release, and auto-bumps the patch post-release. `bin/install.php` refuses checksumless or mismatched downloads. See `docs/RELEASE.md` for the full checklist.
+- **Releases**: before each release, update `composer.json` → `extra.drupal-watcher-version`. The `build.yml` workflow reads that version, builds all platforms with `-ldflags -X ...internal/app.buildVersion=<version>`, generates `.sha256` files + `SHA256SUMS` for the five archives, creates the tag/release, and auto-bumps the patch post-release. `bin/install.php` refuses checksumless or mismatched downloads. See `docs/RELEASE.md` for the full checklist.
 
 ## DI services (samber/do/v2 types)
 - `*config.Config` — Config struct (provided by config module)
