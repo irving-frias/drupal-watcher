@@ -39,8 +39,47 @@ jobs:
         uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.16.0
-      - name: Check installer script
-        run: php -l bin/install.php
+      - name: Vulnerability check
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Smoke test binary
+        run: |
+          set -euo pipefail
+          CI_ROOT="$(mktemp -d)"
+          trap 'rm -rf "$CI_ROOT"' EXIT
+          mkdir -p "$CI_ROOT/bin" "$CI_ROOT/configs" "$CI_ROOT/vendor/bin" \
+            "$CI_ROOT/web/core/lib" "$CI_ROOT/web/modules/custom" "$CI_ROOT/web/themes/custom"
+          cat > "$CI_ROOT/bin/php" <<'EOF'
+          #!/bin/sh
+          if [ "$1" = "-r" ]; then printf '8.3.0'; fi
+          exit 0
+          EOF
+          cat > "$CI_ROOT/vendor/bin/drush" <<'EOF'
+          #!/bin/sh
+          echo 'Drush Commandline Tool 11.6.0'
+          exit 0
+          EOF
+          chmod +x "$CI_ROOT/bin/php" "$CI_ROOT/vendor/bin/drush"
+          printf "<?php\nconst VERSION = '11.2.1';\n" > "$CI_ROOT/web/core/lib/Drupal.php"
+          cat > "$CI_ROOT/configs/config.yaml" <<EOF
+          routes:
+            - web/modules/custom
+            - web/themes/custom
+          patterns:
+            - .php
+            - .module
+          drupalRoot: web
+          drushCmd: "$CI_ROOT/vendor/bin/drush"
+          EOF
+          go build -o "$CI_ROOT/drupal-watcher" ./cmd/drupal-watcher
+          "$CI_ROOT/drupal-watcher" version | grep -q '^drupal-watcher '
+          "$CI_ROOT/drupal-watcher" help | grep -q 'Usage:'
+          PATH="$CI_ROOT/bin:$PATH" "$CI_ROOT/drupal-watcher" validate "$CI_ROOT" --json > "$CI_ROOT/validate.json"
+          jq -e '.pass == true' "$CI_ROOT/validate.json" > /dev/null
+      - name: Check installer scripts
+        run: |
+          php -l bin/install.php
+          php -l bin/install_test.php
+          php bin/install_test.php
 
   build:
     needs: test

@@ -372,6 +372,71 @@ func TestLintCheckerForFilePrefersLongestSuffix(t *testing.T) {
 	}
 }
 
+func TestLintCheckerIndexMatchesLinearLookup(t *testing.T) {
+	keys := []string{
+		".php", "php", ".tpl.php", "foo.php", ".html.twig", ".twig",
+		".info.yml", ".yml", "yml", ".info", "info", ".info.extra",
+		".inc", "", "noext",
+	}
+	checkers := make(map[string]core.LintChecker, len(keys))
+	for _, key := range keys {
+		checkers[key] = &stubLintChecker{}
+	}
+	delete(checkers, ".info")
+	checkers[".module"] = &stubLintChecker{}
+
+	files := []string{
+		"foo.php", "php", "foo.tpl.php", "foo.foo.php", "foo.inc", "foo.module",
+		"foo.html.twig", "foo.twig", "foo.info.yml", "foo.x.info.yml", "foo.yml",
+		"foo.info", ".info", "a.info", "foo.info.extra", "foo.unknown", "noext",
+		"foo.svc", "a/b/c/foo.php", "dir.php/file",
+	}
+	idx := newLintCheckerIndex(checkers)
+	for _, file := range files {
+		want, wantOK := lintCheckerForFile(file, checkers)
+		got, gotOK := idx.checkerForFile(file)
+		if gotOK != wantOK || got != want {
+			t.Errorf("checkerForFile(%q) = (%v, %v), want (%v, %v)", file, got, gotOK, want, wantOK)
+		}
+	}
+
+	// Only .yml is configured: .info still falls back to the YAML checker.
+	ymlOnly := newLintCheckerIndex(map[string]core.LintChecker{".yml": checkers[".yml"]})
+	if got, ok := ymlOnly.checkerForFile("docroot/modules/custom/foo.info"); !ok || got != checkers[".yml"] {
+		t.Errorf("expected .info fallback, got (%v, %v)", got, ok)
+	}
+}
+
+func TestEngineLintCheckerForFileCachesIndex(t *testing.T) {
+	php := &stubLintChecker{}
+	e := NewEngine(EngineConfig{LintCheckers: map[string]core.LintChecker{".php": php}})
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				got, ok := e.lintCheckerForFile("docroot/modules/custom/foo.php")
+				if !ok || got != php {
+					t.Errorf("lintCheckerForFile = (%v, %v), want php checker", got, ok)
+					return
+				}
+				if _, ok := e.lintCheckerForFile("docroot/modules/custom/foo.unknown"); ok {
+					t.Error("unexpected checker for unknown extension")
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	empty := NewEngine(EngineConfig{})
+	if _, ok := empty.lintCheckerForFile("foo.php"); ok {
+		t.Error("expected no checker for engine without lint checkers")
+	}
+}
+
 func TestLintFilesTimeout(t *testing.T) {
 	checker := &blockingLintChecker{}
 	e := &Engine{

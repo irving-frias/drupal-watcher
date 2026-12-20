@@ -14,6 +14,19 @@ golangci-lint run ./...
 go build -o drupal-watcher ./cmd/drupal-watcher
 ```
 
+If you touch `bin/install.php`, run the PHP checks:
+
+```bash
+php -l bin/install.php
+php -l bin/install_test.php
+php bin/install_test.php
+```
+
+Benchmark commands and baseline results are documented in
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md). The release workflow, checksum
+generation, and installer behavior are documented in
+[docs/RELEASE.md](docs/RELEASE.md).
+
 ## Architecture
 
 See the [Architecture section in README.md](README.md#architecture) for the ports & adapters layout, DI container, and EventBus flow.
@@ -50,9 +63,11 @@ Dependencies are resolved with `do.MustInvoke[T](i)`. Long-running services impl
 1. Run `go vet ./...` — no warnings
 2. Run `golangci-lint run ./...` — 0 issues
 3. Run `go test -race -count=1 ./...` — all tests pass
-4. Run `./scripts/project_map.sh` and commit `project_map.md` if the source tree changed
-5. If you added a flag, update the CLI docs in `README.md` and `docs/CLI.md`
-6. If you added a config field, update the config docs in `README.md`
+4. If you touched `bin/install.php`, run `php bin/install_test.php` — all assertions pass
+5. Run `./scripts/project_map.sh` and commit `project_map.md` if the source tree changed
+6. If you added a flag, update the CLI docs in `README.md` and `docs/CLI.md`
+7. If you added a config field, update the config docs in `README.md`
+8. For hot-path changes, compare benchmarks with `-count=5` and update `docs/PERFORMANCE.md`
 
 ## Commit style
 

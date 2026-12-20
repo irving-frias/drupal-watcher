@@ -1,0 +1,200 @@
+#!/usr/bin/env php
+<?php
+/**
+ * Lightweight tests for bin/install.php (no PHPUnit dependency).
+ * Run with: php bin/install_test.php
+ */
+
+define('DRUPAL_WATCHER_INSTALL_LIB_ONLY', true);
+require __DIR__ . '/install.php';
+
+$assertions = 0;
+$failures = [];
+
+function check_true(string $name, bool $condition, string $detail = ''): void
+{
+	global $assertions, $failures;
+	$assertions++;
+	if (!$condition) {
+		$failures[] = $detail === '' ? $name : "{$name}: {$detail}";
+	}
+}
+
+function check_same(string $name, $expected, $actual): void
+{
+	check_true($name, $expected === $actual, 'expected ' . var_export($expected, true) . ', got ' . var_export($actual, true));
+}
+
+function remove_dir(string $dir): void
+{
+	if (!is_dir($dir)) {
+		return;
+	}
+	foreach (scandir($dir) ?: [] as $entry) {
+		if ($entry === '.' || $entry === '..') {
+			continue;
+		}
+		$path = $dir . '/' . $entry;
+		if (is_dir($path) && !is_link($path)) {
+			remove_dir($path);
+		} else {
+			@unlink($path);
+		}
+	}
+	@rmdir($dir);
+}
+
+function make_temp_dir(string $prefix): string
+{
+	$dir = sys_get_temp_dir() . '/' . $prefix . '-' . getmypid() . '-' . bin2hex(random_bytes(4));
+	if (!mkdir($dir, 0755, true)) {
+		throw new RuntimeException("failed to create temp dir {$dir}");
+	}
+	return $dir;
+}
+
+// Platform resolution
+$platform = dw_resolve_platform('Linux', 'x86_64');
+check_same('linux/amd64 platform', 'linux-amd64', $platform['platform']);
+check_true('linux/amd64 supported', $platform['supported']);
+check_true('linux/amd64 not windows', !$platform['isWindows']);
+check_same('linux/amd64 archive', 'drupal-watcher-linux-amd64.gz', $platform['archiveName']);
+
+$platform = dw_resolve_platform('Darwin', 'arm64');
+check_same('darwin/arm64 platform', 'darwin-arm64', $platform['platform']);
+check_true('darwin/arm64 supported', $platform['supported']);
+check_same('darwin/arm64 binary', 'drupal-watcher-darwin-arm64', $platform['binaryName']);
+
+$platform = dw_resolve_platform('WINNT', 'amd64');
+check_same('windows platform', 'windows-amd64', $platform['platform']);
+check_true('windows uses zip', $platform['archiveName'] === 'drupal-watcher-windows-amd64.exe.zip');
+check_true('windows flag', $platform['isWindows']);
+
+$platform = dw_resolve_platform('FreeBSD', 'x86_64');
+check_same('freebsd platform', 'freebsd-amd64', $platform['platform']);
+check_true('freebsd unsupported', !$platform['supported']);
+
+$platform = dw_resolve_platform('Linux', 'riscv64');
+check_same('unknown arch passthrough', 'riscv64', $platform['goarch']);
+check_true('unknown arch unsupported', !$platform['supported']);
+
+check_same('supported platform count', 5, count(dw_supported_platforms()));
+
+// Checksums
+$digest = str_repeat('a', 64);
+check_same('parse plain checksum', $digest, dw_parse_checksum($digest));
+check_same('parse uppercase checksum', $digest, dw_parse_checksum(strtoupper($digest)));
+check_same('parse checksum with filename', $digest, dw_parse_checksum("  {$digest}  drupal-watcher-linux-amd64.gz\n"));
+check_same('parse short checksum rejected', null, dw_parse_checksum('abc123'));
+check_same('parse non-hex checksum rejected', null, dw_parse_checksum(str_repeat('z', 64)));
+check_same('parse empty checksum rejected', null, dw_parse_checksum(" \n "));
+
+$payload = 'binary payload';
+$payloadHash = hash('sha256', $payload);
+check_true('matching checksum', dw_checksum_matches($payload, $payloadHash));
+check_true('matching checksum case-insensitive', dw_checksum_matches($payload, strtoupper($payloadHash)));
+check_true('mismatched checksum rejected', !dw_checksum_matches($payload, str_repeat('0', 64)));
+
+// Checksum skip flag
+$previousSkip = getenv('DRUPAL_WATCHER_SKIP_CHECKSUM');
+putenv('DRUPAL_WATCHER_SKIP_CHECKSUM=1');
+check_true('skip flag true for 1', dw_skip_checksum());
+putenv('DRUPAL_WATCHER_SKIP_CHECKSUM=true');
+check_true('skip flag true for true', dw_skip_checksum());
+putenv('DRUPAL_WATCHER_SKIP_CHECKSUM=0');
+check_true('skip flag false for 0', !dw_skip_checksum());
+putenv('DRUPAL_WATCHER_SKIP_CHECKSUM');
+if ($previousSkip !== false) {
+	putenv('DRUPAL_WATCHER_SKIP_CHECKSUM=' . $previousSkip);
+}
+
+// Package version and download marker
+$tmp = make_temp_dir('dw-install-test');
+try {
+	$composerJson = $tmp . '/composer.json';
+	file_put_contents($composerJson, json_encode(['extra' => ['drupal-watcher-version' => '9.8.7']]));
+	check_same('reads expected version', '9.8.7', dw_read_expected_version($composerJson));
+
+	file_put_contents($composerJson, '{invalid');
+	check_same('invalid composer.json falls back', '1.0.0', dw_read_expected_version($composerJson));
+
+	check_same('missing composer.json falls back', '1.0.0', dw_read_expected_version($tmp . '/missing.json'));
+
+	$installDir = $tmp . '/install';
+	mkdir($installDir, 0755, true);
+	$binaryPath = $installDir . '/drupal-watcher-go';
+	check_true('missing binary needs download', dw_needs_download($installDir, $binaryPath, '1.2.3'));
+
+	file_put_contents($binaryPath, '#!/bin/sh\n');
+	chmod($binaryPath, 0755);
+	check_true('binary without marker needs download', dw_needs_download($installDir, $binaryPath, '1.2.3'));
+
+	file_put_contents($installDir . '/.binary-version', "1.2.3\n");
+	check_true('binary with matching marker is current', !dw_needs_download($installDir, $binaryPath, '1.2.3'));
+	check_true('binary with stale marker needs download', dw_needs_download($installDir, $binaryPath, '1.2.4'));
+
+	chmod($binaryPath, 0644);
+	check_true('non-executable binary needs download', dw_needs_download($installDir, $binaryPath, '1.2.3'));
+} finally {
+	remove_dir($tmp);
+}
+
+// Vendor binary discovery
+$tmp = make_temp_dir('dw-vendor-test');
+$previousRuntimeBin = getenv('COMPOSER_RUNTIME_BIN_DIR');
+try {
+	putenv('COMPOSER_RUNTIME_BIN_DIR');
+	$installDir = $tmp . '/package/bin';
+	mkdir($installDir, 0755, true);
+	mkdir($tmp . '/package/vendor/bin', 0755, true);
+
+	$found = dw_find_vendor_bin($installDir);
+	check_same('discovers ancestor vendor/bin', realpath($tmp . '/package/vendor/bin'), $found);
+
+	$override = $tmp . '/runtime-bin';
+	mkdir($override, 0755, true);
+	putenv('COMPOSER_RUNTIME_BIN_DIR=' . $override);
+	check_same('uses COMPOSER_RUNTIME_BIN_DIR', $override, dw_find_vendor_bin($installDir));
+
+	putenv('COMPOSER_RUNTIME_BIN_DIR=' . $tmp . '/does-not-exist');
+	check_same('ignores invalid runtime bin env', realpath($tmp . '/package/vendor/bin'), dw_find_vendor_bin($installDir));
+} finally {
+	putenv('COMPOSER_RUNTIME_BIN_DIR');
+	if ($previousRuntimeBin !== false) {
+		putenv('COMPOSER_RUNTIME_BIN_DIR=' . $previousRuntimeBin);
+	}
+	remove_dir($tmp);
+}
+
+// Missing package cleanup removes stale proxy and binary.
+$tmp = make_temp_dir('dw-cleanup-test');
+try {
+	$installDir = $tmp . '/package/bin';
+	mkdir($installDir, 0755, true);
+	$proxy = $tmp . '/package/vendor/bin/drupal-watcher';
+	mkdir(dirname($proxy), 0755, true);
+	file_put_contents($proxy, 'proxy');
+	$binary = $installDir . '/drupal-watcher-go';
+	file_put_contents($binary, 'binary');
+
+	$previousRuntimeBin = getenv('COMPOSER_RUNTIME_BIN_DIR');
+	putenv('COMPOSER_RUNTIME_BIN_DIR');
+	try {
+		dw_main($installDir);
+	} finally {
+		putenv('COMPOSER_RUNTIME_BIN_DIR');
+		if ($previousRuntimeBin !== false) {
+			putenv('COMPOSER_RUNTIME_BIN_DIR=' . $previousRuntimeBin);
+		}
+	}
+	check_true('missing package.json removes proxy', !file_exists($proxy));
+	check_true('missing package.json removes binary', !file_exists($binary));
+} finally {
+	remove_dir($tmp);
+}
+
+if ($failures !== []) {
+	fwrite(STDERR, "install.php tests failed:\n - " . implode("\n - ", $failures) . "\n");
+	exit(1);
+}
+echo "install.php tests passed ({$assertions} assertions)\n";

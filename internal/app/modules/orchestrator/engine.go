@@ -50,6 +50,9 @@ type Engine struct {
 	lazyTimer   *time.Timer
 	lazyFiles   map[string]struct{}
 
+	lintIndexOnce sync.Once
+	lintIndex     *lintCheckerIndex
+
 	lastPubFile string
 	lastPubTime time.Time
 	dedupMu     sync.Mutex
@@ -424,7 +427,7 @@ func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
 		if !e.isWatchedFile(f) {
 			continue
 		}
-		checker, ok := lintCheckerForFile(f, e.LintCheckers)
+		checker, ok := e.lintCheckerForFile(f)
 		if !ok {
 			continue
 		}
@@ -466,6 +469,100 @@ func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
 	}
 	wg.Wait()
 	return fail
+}
+
+// lintCheckerIndex precomputes suffix categories for a fixed checker map so
+// repeated per-file lookups do not need to scan every configured suffix.
+type lintCheckerIndex struct {
+	checkers  map[string]core.LintChecker
+	compounds map[string][]string
+	other     []string
+}
+
+func newLintCheckerIndex(checkers map[string]core.LintChecker) *lintCheckerIndex {
+	idx := &lintCheckerIndex{
+		checkers:  checkers,
+		compounds: make(map[string][]string),
+	}
+	if len(checkers) == 0 {
+		return idx
+	}
+	for key := range checkers {
+		if key == "" {
+			continue
+		}
+		ext := filepath.Ext(key)
+		switch {
+		case ext != "" && ext != key:
+			// Suffix such as ".html.twig" or "foo.php", indexed by the final
+			// extension of the file it can match.
+			idx.compounds[ext] = append(idx.compounds[ext], key)
+		case ext == key && strings.HasPrefix(key, "."):
+			// Simple extension such as ".php": resolved by direct map lookup.
+		default:
+			idx.other = append(idx.other, key)
+		}
+	}
+	for ext, keys := range idx.compounds {
+		sortKeysByLengthDesc(keys)
+		idx.compounds[ext] = keys
+	}
+	sortKeysByLengthDesc(idx.other)
+	return idx
+}
+
+func sortKeysByLengthDesc(keys []string) {
+	sort.Slice(keys, func(i, j int) bool {
+		if len(keys[i]) != len(keys[j]) {
+			return len(keys[i]) > len(keys[j])
+		}
+		return keys[i] < keys[j]
+	})
+}
+
+func (idx *lintCheckerIndex) checkerForFile(path string) (core.LintChecker, bool) {
+	if len(idx.checkers) == 0 {
+		return nil, false
+	}
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+
+	for _, key := range idx.compounds[ext] {
+		if strings.HasSuffix(base, key) {
+			return idx.checkers[key], true
+		}
+	}
+	// A dotted extension is always longer than any matching non-dotted suffix
+	// key, so resolve it before consulting the slower fallback list.
+	if ext != "" {
+		if checker, ok := idx.checkers[ext]; ok {
+			return checker, true
+		}
+	}
+	for _, key := range idx.other {
+		if strings.HasSuffix(base, key) {
+			return idx.checkers[key], true
+		}
+	}
+	if ext == "" {
+		checker, ok := idx.checkers[""]
+		return checker, ok
+	}
+	if ext == ".info" {
+		checker, ok := idx.checkers[".yml"]
+		return checker, ok
+	}
+	return nil, false
+}
+
+func (e *Engine) lintCheckerForFile(path string) (core.LintChecker, bool) {
+	if len(e.LintCheckers) == 0 {
+		return nil, false
+	}
+	e.lintIndexOnce.Do(func() {
+		e.lintIndex = newLintCheckerIndex(e.LintCheckers)
+	})
+	return e.lintIndex.checkerForFile(path)
 }
 
 // lintCheckerForFile returns the most specific configured linter for a file.
@@ -582,25 +679,18 @@ func resolveCommand(file string, commandsPerPattern map[string]string) []string 
 	if commandsPerPattern == nil {
 		return []string{"cr"}
 	}
-
-	type kv struct {
-		pattern string
-		command string
-	}
-	var sorted []kv
-	for k, v := range commandsPerPattern {
-		sorted = append(sorted, kv{k, v})
-	}
-	sort.Slice(sorted, func(i, j int) bool {
-		return len(sorted[i].pattern) > len(sorted[j].pattern)
-	})
-
-	for _, kv := range sorted {
-		if strings.HasSuffix(file, kv.pattern) {
-			return strings.Fields(kv.command)
+	bestLen := -1
+	bestCommand := ""
+	for pattern, command := range commandsPerPattern {
+		if len(pattern) > bestLen && strings.HasSuffix(file, pattern) {
+			bestLen = len(pattern)
+			bestCommand = command
 		}
 	}
-	return []string{"cr"}
+	if bestLen < 0 {
+		return []string{"cr"}
+	}
+	return strings.Fields(bestCommand)
 }
 
 // Shutdown cancels the engine's context, stopping all goroutines.

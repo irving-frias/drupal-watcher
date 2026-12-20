@@ -606,8 +606,11 @@ go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
 go vet ./...
 golangci-lint run ./...
 go build -o drupal-watcher ./cmd/drupal-watcher
+php -l bin/install.php && php -l bin/install_test.php && php bin/install_test.php
 ./scripts/project_map.sh
 ```
+
+Benchmark commands and before/after results are documented in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). Release stages, checksum verification, and installer tests are documented in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Cross-compilation
 
