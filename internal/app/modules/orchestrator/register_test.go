@@ -114,12 +114,24 @@ func TestNewEngineSetsLintTimeout(t *testing.T) {
 	}
 }
 
-func TestBuildLintCheckersSkipLint(t *testing.T) {
+func TestBuildLintCheckersAvailableWhenSkipLint(t *testing.T) {
 	cfg := &config.Config{
 		SkipLint:     true,
 		LintCommands: map[string]string{".php": "php -l"},
 	}
-	if got := buildLintCheckers(cfg, t.TempDir()); got != nil {
-		t.Errorf("expected nil lint checkers when skipLint is true, got %v", got)
+	got := buildLintCheckers(cfg, t.TempDir())
+	if len(got) == 0 {
+		t.Fatal("expected lint checkers to be built so lint can be enabled at runtime")
+	}
+	if _, ok := got[".php"]; !ok {
+		t.Errorf("expected .php checker, got %v", got)
+	}
+	e := NewEngine(EngineConfig{SkipLint: true, LintCheckers: got})
+	if e.LintEnabled() {
+		t.Fatal("expected lint to start disabled when skipLint is true")
+	}
+	e.SetLintEnabled(true)
+	if !e.LintEnabled() {
+		t.Fatal("expected lint to be enabled after runtime toggle")
 	}
 }

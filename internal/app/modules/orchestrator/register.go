@@ -80,9 +80,6 @@ func Run(i do.Injector, ctx context.Context) error {
 }
 
 func buildLintCheckers(cfg *config.Config, root string) map[string]core.LintChecker {
-	if cfg.SkipLint {
-		return nil
-	}
 	exts := cfg.GetLintCommands()
 	if exts == nil {
 		return nil

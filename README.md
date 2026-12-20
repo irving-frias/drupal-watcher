@@ -301,7 +301,7 @@ The following settings can be overridden via environment variables with the `DRU
 | `excludePatterns`     | Path substrings to exclude from watching                     |
 | `sites`               | Site names to watch in multi-site setups (resolved via Drush site aliases) |
 | `notify`              | Send a desktop notification after a successful cache clear   |
-| `skipLint`            | Disable lint checking before cache clear                     |
+| `skipLint`            | Start with lint checking disabled before cache clear (`lint on` in the TUI enables it for the session) |
 | `lintCommands`        | Per-extension lint commands (default: `php -l` for PHP, built-in YAML parser via `yaml`). Custom commands run from the project root and receive the file path via `{file}` or as the final argument when the placeholder is omitted. Relative executables are resolved against the project root and its parent before `PATH`. Compound suffixes (e.g. `.html.twig`, `.info.yml`) take precedence over shorter extensions. User entries are merged over defaults; set an empty value (`""`) to disable linting for an extension. Only checks files inside `routes`. |
 | `lintTimeoutMs`       | Maximum time in milliseconds for each lint command before it is cancelled (default: `30000`). |
 | `phpCsStandard`       | PHPCS standard for PHP linting, e.g. `"auto"`, `"Drupal"`, `"DrupalStrict"`, or a project ruleset path. When set, PHP files are checked with `php -l` followed by `phpcs`. `"auto"` prefers `phpcs.xml`, `phpcs.xml.dist`, `.phpcs.xml`, or `.phpcs.xml.dist`, then selects `Drupal` if installed. Empty string (default) keeps `php -l` only. |
