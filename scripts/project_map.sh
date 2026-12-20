@@ -26,7 +26,7 @@ HEADER
 echo "" >> "$OUT"
 echo "## File Tree" >> "$OUT"
 echo "\`\`\`" >> "$OUT"
-find . -name '*.go' -not -path './vendor/*' -not -path './.git/*' -not -name '*_test.go' | sort >> "$OUT"
+find . -name '*.go' -not -path './vendor/*' -not -path './.git/*' -not -name '*_test.go' | LC_ALL=C sort >> "$OUT"
 echo "\`\`\`" >> "$OUT"
 
 echo "" >> "$OUT"
@@ -36,25 +36,25 @@ go list -json ./... 2>/dev/null | jq -r '
   select(.Name != "main") |
   {pkg: .ImportPath, imports: .Imports} |
   "\(.pkg | sub("github.com/irving-frias/drupal-watcher/"; "")): \(.imports | map(select(startswith("github.com/irving-frias/drupal-watcher")) | sub("github.com/irving-frias/drupal-watcher/"; "")) | join(", "))"
-' | grep -v '^[^:]*: $' | sort >> "$OUT"
+' | grep -v '^[^:]*: $' | LC_ALL=C sort >> "$OUT"
 echo "\`\`\`" >> "$OUT"
 
 echo "" >> "$OUT"
 echo "## Interfaces" >> "$OUT"
 echo "\`\`\`" >> "$OUT"
-grep -rn '^type .* interface' --include='*.go' internal/ pkg/ cmd/ | grep -v '_test.go' | sed 's/:.*type/ → type/' >> "$OUT"
+grep -rn '^type .* interface' --include='*.go' internal/ pkg/ cmd/ | grep -v '_test.go' | sed 's/:.*type/ → type/' | LC_ALL=C sort >> "$OUT"
 echo "\`\`\`" >> "$OUT"
 
 echo "" >> "$OUT"
 echo "## Key Types" >> "$OUT"
 echo "\`\`\`" >> "$OUT"
-grep -rn '^type [A-Z]' --include='*.go' internal/ pkg/ cmd/ | grep -v '_test.go' | grep -v ' interface' | sed 's/:.*type/ → type/' >> "$OUT"
+grep -rn '^type [A-Z]' --include='*.go' internal/ pkg/ cmd/ | grep -v '_test.go' | grep -v ' interface' | sed 's/:.*type/ → type/' | LC_ALL=C sort >> "$OUT"
 echo "\`\`\`" >> "$OUT"
 
 echo "" >> "$OUT"
 echo "## Exported Functions" >> "$OUT"
 echo "\`\`\`" >> "$OUT"
-grep -rn '^func [A-Z]' --include='*.go' internal/ pkg/ cmd/ | grep -v '_test.go' | grep -v '\.String\b' | sed 's/:.*func/ → func/' | sort >> "$OUT"
+grep -rn '^func [A-Z]' --include='*.go' internal/ pkg/ cmd/ | grep -v '_test.go' | grep -v '\.String\b' | sed 's/:.*func/ → func/' | LC_ALL=C sort >> "$OUT"
 echo "\`\`\`" >> "$OUT"
 
 echo "Regenerated $OUT"

@@ -61,10 +61,10 @@ cmd/drupal-watcher/main.go
 
 ## Package Dependencies
 ```
-internal/app: internal/app/eventbus
-internal/app/modules: internal/app, internal/config, internal/drush, pkg/adapters, pkg/core
 internal/app/modules/orchestrator: internal/app, internal/app/eventbus, internal/config, internal/metrics, pkg/adapters, pkg/core
 internal/app/modules/ui: internal/app, internal/app/eventbus, internal/app/modules/orchestrator, internal/config, internal/ui, pkg/core
+internal/app/modules: internal/app, internal/config, internal/drush, pkg/adapters, pkg/core
+internal/app: internal/app/eventbus
 internal/config: internal/drupal, internal/utils, pkg/core
 internal/drush: internal/drupal
 internal/training: internal/metrics
@@ -75,65 +75,65 @@ pkg/adapters: internal/drush, pkg/core
 
 ## Interfaces
 ```
+internal/drush/drush.go → type DrushConfig interface {
+internal/drush/drush.go → type postClearConfig interface {
 internal/ui/model.go → type EngineInfo interface {
 internal/ui/model.go → type LintController interface {
 internal/utils/utils.go → type SectionItem interface{}
-internal/drush/drush.go → type DrushConfig interface {
-internal/drush/drush.go → type postClearConfig interface {
-pkg/core/interfaces.go → type Watcher interface {
+pkg/adapters/drush_executor.go → type DrushConfig interface {
 pkg/core/interfaces.go → type CommandExecutor interface {
 pkg/core/interfaces.go → type EventFilter interface {
-pkg/core/lint.go → type LintChecker interface {
+pkg/core/interfaces.go → type Watcher interface {
 pkg/core/lint.go → type ContextLintChecker interface {
-pkg/adapters/drush_executor.go → type DrushConfig interface {
+pkg/core/lint.go → type LintChecker interface {
 ```
 
 ## Key Types
 ```
-internal/metrics/metrics.go → type Stats struct {
-internal/metrics/metrics.go → type SnapshotData struct {
-internal/ui/powermode.go → type PowerLevel int
-internal/ui/powermode.go → type ParticleType int
-internal/ui/powermode.go → type Particle struct {
-internal/ui/powermode.go → type PowerMode struct {
-internal/ui/model.go → type Model struct {
-internal/ui/drupal_logo.go → type DrupalLogo struct{}
-internal/validate/validate.go → type Result struct {
-internal/validate/validate.go → type Entry struct {
-internal/app/eventbus/bus.go → type EventBus struct {
-internal/app/types.go → type WorkDir string
-internal/app/types.go → type DrupalRoot string
 internal/app/app.go → type RegisterFn func(i do.Injector) error
+internal/app/eventbus/bus.go → type EventBus struct {
 internal/app/modules/orchestrator/engine.go → type Engine struct {
 internal/app/modules/orchestrator/engine.go → type EngineConfig struct {
-internal/drupal/profile.go → type Profile struct {
+internal/app/types.go → type DrupalRoot string
+internal/app/types.go → type WorkDir string
 internal/config/config.go → type Config struct {
 internal/config/config.go → type Manager struct {
-internal/training/training.go → type Suggestion struct {
-internal/utils/utils.go → type MemStats struct {
-internal/drush/sites.go → type Site struct {
+internal/drupal/profile.go → type Profile struct {
 internal/drush/drush.go → type DrushResult struct {
-pkg/core/models.go → type Op int
-pkg/core/models.go → type FileEvent struct {
-pkg/core/models.go → type ExecutionResult struct {
-pkg/core/models.go → type EngineEventType int
-pkg/core/models.go → type EngineEvent struct {
-pkg/core/interfaces.go → type SiteInfo struct {
-pkg/core/lint.go → type LintResult struct {
-pkg/adapters/fsnotify_watcher.go → type WatcherOptions struct {
+internal/drush/sites.go → type Site struct {
+internal/metrics/metrics.go → type SnapshotData struct {
+internal/metrics/metrics.go → type Stats struct {
+internal/training/training.go → type Suggestion struct {
+internal/ui/drupal_logo.go → type DrupalLogo struct{}
+internal/ui/model.go → type Model struct {
+internal/ui/powermode.go → type Particle struct {
+internal/ui/powermode.go → type ParticleType int
+internal/ui/powermode.go → type PowerLevel int
+internal/ui/powermode.go → type PowerMode struct {
+internal/utils/utils.go → type MemStats struct {
+internal/validate/validate.go → type Entry struct {
+internal/validate/validate.go → type Result struct {
+pkg/adapters/command_lint.go → type CommandLintChecker struct {
+pkg/adapters/drush_executor.go → type DrushExecutor struct {
+pkg/adapters/drush_executor.go → type SiteAwareDrushExecutor struct {
 pkg/adapters/fsnotify_watcher.go → type FSNotifyWatcher struct {
+pkg/adapters/fsnotify_watcher.go → type WatcherOptions struct {
 pkg/adapters/hybrid_watcher.go → type HybridWatcher struct {
 pkg/adapters/lint_cache.go → type CachingLintChecker struct {
 pkg/adapters/php_lint.go → type PhpLintChecker struct{}
 pkg/adapters/phpcs_lint.go → type PhpCsLintChecker struct {
-pkg/adapters/yaml_lint.go → type YamlLintChecker struct{}
 pkg/adapters/polling_watcher.go → type PollingWatcher struct {
-pkg/adapters/regex_filter.go → type PatternFilter struct {
-pkg/adapters/regex_filter.go → type ExcludeFilter struct {
 pkg/adapters/regex_filter.go → type DotfileFilter struct{}
-pkg/adapters/command_lint.go → type CommandLintChecker struct {
-pkg/adapters/drush_executor.go → type DrushExecutor struct {
-pkg/adapters/drush_executor.go → type SiteAwareDrushExecutor struct {
+pkg/adapters/regex_filter.go → type ExcludeFilter struct {
+pkg/adapters/regex_filter.go → type PatternFilter struct {
+pkg/adapters/yaml_lint.go → type YamlLintChecker struct{}
+pkg/core/interfaces.go → type SiteInfo struct {
+pkg/core/lint.go → type LintResult struct {
+pkg/core/models.go → type EngineEvent struct {
+pkg/core/models.go → type EngineEventType int
+pkg/core/models.go → type ExecutionResult struct {
+pkg/core/models.go → type FileEvent struct {
+pkg/core/models.go → type Op int
 ```
 
 ## Exported Functions
