@@ -1,7 +1,7 @@
 # Drupal Watcher — Project Map
 
 > Auto-generated dependency and structure map.
-> Regenerate with: `go run ./scripts/project_map.go` (if available) or manually review.
+> Regenerate with: `./scripts/project_map.sh`
 
 ## Entry Point
 
@@ -12,295 +12,226 @@ cmd/drupal-watcher/main.go
      Escribe PID, corre health check, arranca App
 ```
 
-## Package Dependency Graph
-
+## File Tree
 ```
-cmd/drupal-watcher (main)
-  ├── internal/app            — Module system, Container, App lifecycle
-  ├── internal/app/common     — ServiceName, PkgVersion
-  ├── internal/app/modules/config     → app, config, drush, core
-  ├── internal/app/modules/watcher    → app, config, adapters, core
-  ├── internal/app/modules/executor   → app, config, adapters, core
-  ├── internal/app/modules/orchestrator → app, eventbus, config, hooks, metrics, adapters, core
-  ├── internal/app/modules/ui         → app, eventbus, tui bridge, ui
-  ├── internal/config         → utils, core
-  ├── internal/health         → (stdlib)
-  └── internal/validate       → config
-
-internal/
-  ├── app/                    — Module system
-  │   ├── app.go              → App.Start/Stop/Done, ordena módulos por dependencia
-  │   ├── container.go        → Container.Set/Get/MustGet (DI)
-  │   ├── module.go           → Module interface
-  │   ├── common/
-  │   │   ├── types.go        → ServiceName constants (SvcEventBus, SvcConfig, etc.)
-  │   │   └── version.go      → PkgVersion()
-  │   ├── eventbus/
-  │   │   └── bus.go          → EventBus (pub/sub): New, Subscribe, Publish
-  │   │                        Topics: file.change, cache.clear, error, config.update, engine.start|stop
-  │   └── modules/
-  │       ├── config/         → Carga config.yaml desde container, registra Manager
-  │       ├── watcher/        → Crea FSNotifyWatcher desde config, registra en container
-  │       ├── executor/       → Crea DrushExecutor desde config, registra en container
-  │       ├── orchestrator/   → Engine (event loop), module lifecycle
-  │       └── ui/             → Bridge (EventBus → TUI channel)
-  │           └── providers/tui/bridge.go
-  │
-  ├── config/                 — Config Manager, PID/starttime files, Drupal root detection
-  ├── drush/                  — Drush command resolution, execution, site alias loading
-  ├── health/                 — Health check file writer (cada 30s)
-  ├── hooks/
-  │   ├── builtin/drush_clear.go
-  │   └── examples/slack.go
-  ├── metrics/                — Runtime stats: changes, clears, errors per minute
-  ├── training/               — Training suggestions (training.json)
-  ├── ui/                     — Bubble Tea TUI (model, view, update, styles, messages, powermode)
-  │   └── gifbg/              — GIF background: decoder, half-block ANSI grid renderer, default procedural GIF
-  ├── utils/                  — Colors (pterm), formatting, section printing
-  ├── validate/               — Config validation
-  └── xdebug/                 — Xdebug detection + disable
-
-pkg/
-  ├── core/                   — Domain interfaces & models (cero dependencias internas)
-  │   ├── interfaces.go       → Watcher, CommandExecutor, EventFilter, PostProcessor, EngineConfig, SiteInfo
-  │   ├── models.go           → FileEvent, ExecutionResult, EngineEvent (EventChange|CacheClear|Error)
-  │   └── lint.go             → LintChecker interface, LintResult
-  └── adapters/               — Implementaciones concretas
-      ├── fsnotify_watcher.go → FSNotifyWatcher (core.Watcher)
-      ├── polling_watcher.go  → PollingWatcher (core.Watcher)
-      ├── hybrid_watcher.go   → HybridWatcher (fsnotify + polling dedup)
-      ├── drush_executor.go   → DrushExecutor, SiteAwareDrushExecutor
-      ├── regex_filter.go     → PatternFilter, ExcludeFilter, DotfileFilter
-      ├── php_lint.go         → PhpLintChecker (php -l)
-      ├── phpcs_lint.go       → PhpCsLintChecker (phpcs Drupal standards)
-      ├── yaml_lint.go        → YamlLintChecker
-      ├── lint_cache.go       → CachingLintChecker (SHA-1, 5min TTL)
-      └── slog_logger.go      → SlogLogger factory
+./cmd/drupal-watcher/main.go
+./internal/app/app.go
+./internal/app/eventbus/bus.go
+./internal/app/modules/orchestrator/engine.go
+./internal/app/modules/orchestrator/register.go
+./internal/app/modules/register.go
+./internal/app/modules/ui/headless.go
+./internal/app/modules/ui/register.go
+./internal/app/types.go
+./internal/app/version.go
+./internal/config/config.go
+./internal/drupal/profile.go
+./internal/drush/drush.go
+./internal/drush/sites.go
+./internal/health/check.go
+./internal/metrics/metrics.go
+./internal/training/training.go
+./internal/ui/drupal_logo.go
+./internal/ui/messages.go
+./internal/ui/model.go
+./internal/ui/powermode.go
+./internal/ui/styles.go
+./internal/ui/tui.go
+./internal/ui/update.go
+./internal/ui/view.go
+./internal/utils/utils.go
+./internal/validate/validate.go
+./internal/xdebug/detect.go
+./pkg/adapters/command_lint.go
+./pkg/adapters/drush_executor.go
+./pkg/adapters/fsnotify_watcher.go
+./pkg/adapters/hybrid_watcher.go
+./pkg/adapters/lint_cache.go
+./pkg/adapters/php_lint.go
+./pkg/adapters/phpcs_lint.go
+./pkg/adapters/polling_watcher.go
+./pkg/adapters/regex_filter.go
+./pkg/adapters/slog_logger.go
+./pkg/adapters/yaml_lint.go
+./pkg/adapters/yaml_schema.go
+./pkg/core/interfaces.go
+./pkg/core/lint.go
+./pkg/core/models.go
 ```
 
-## Module System
-
+## Package Dependencies
 ```
-app.Module (interface)
-  ├── Name() string
-  ├── DependsOn() []Module
-  ├── Init(container *Container) error   → registra servicios en container
-  ├── Start(ctx) error                    → arranca goroutines
-  └── Stop(ctx) error                     → cleanup
-
-Service Names (common.ServiceName)
-  SvcEventBus     → *eventbus.EventBus
-  SvcConfig       → *config.Manager
-  SvcWorkDir      → string (project root)
-  SvcDrupalRoot   → string (abs Drupal root)
-  SvcWatcher      → core.Watcher (FSNotifyWatcher)
-  SvcExecutor     → core.CommandExecutor (DrushExecutor)
-  SvcOrchestrator → *orchestrator.Engine
-
-App order: config → watcher → executor → orchestrator → ui (ui bloquea)
+internal/app: internal/app/eventbus
+internal/app/modules: internal/app, internal/config, internal/drush, pkg/adapters, pkg/core
+internal/app/modules/orchestrator: internal/app, internal/app/eventbus, internal/config, internal/metrics, pkg/adapters, pkg/core
+internal/app/modules/ui: internal/app, internal/app/eventbus, internal/app/modules/orchestrator, internal/config, internal/ui, pkg/core
+internal/config: internal/drupal, internal/utils, pkg/core
+internal/drush: internal/drupal
+internal/training: internal/metrics
+internal/ui: internal/config, internal/drupal, internal/drush, internal/training, internal/utils, internal/xdebug, pkg/core
+internal/validate: internal/config, internal/drupal, internal/drush, pkg/adapters
+pkg/adapters: internal/drush, pkg/core
 ```
 
-## Engine Event Loop (orchestrator/engine.go)
-
+## Interfaces
 ```
-Watcher.Start(ctx)
-  ├── FileEvent channel (fsnotify/poll/hybrid)
-  └── Error channel
-       │
-       ▼
-  EventFilter.ShouldProcess(event) → filtra por patrón/exclusión/dotfile
-       │
-       ▼
-  Debounce timer (800ms) → acumula cambios
-       │
-       ▼
-  Lint check → cada archivo .php → php -l, .yml → yaml parser
-       │
-       ▼
-  CommandsPerPattern → mapa extensión → drush command
-       │
-       ▼
-  CommandExecutor.Execute() → drush
-       │
-       ▼
-  PostProcessor.Process() → hooks
-       │
-       ▼
-  EventBus.Publish(TopicCacheClear, EngineEvent)
+internal/ui/model.go → type EngineInfo interface {
+internal/ui/model.go → type LintController interface {
+internal/utils/utils.go → type SectionItem interface{}
+internal/drush/drush.go → type DrushConfig interface {
+internal/drush/drush.go → type postClearConfig interface {
+pkg/core/interfaces.go → type Watcher interface {
+pkg/core/interfaces.go → type CommandExecutor interface {
+pkg/core/interfaces.go → type EventFilter interface {
+pkg/core/lint.go → type LintChecker interface {
+pkg/core/lint.go → type ContextLintChecker interface {
+pkg/adapters/drush_executor.go → type DrushConfig interface {
 ```
 
-## Data Flow
-
+## Key Types
 ```
-[Watcher] ──FileEvent──▶ [Engine] ──EngineEvent──▶ [EventBus]
-                                                       │
-                                          ┌────────────┼────────────┐
-                                          ▼            ▼            ▼
-                                     [TUI]      [notifications]  [future modules]
-```
-
-## Key Interfaces (pkg/core/)
-
-```
-Watcher           → Start(ctx) (<-chan FileEvent, <-chan error), Add/Remove/Close
-CommandExecutor   → Execute(ctx, []string, dir) ExecutionResult
-EventFilter       → ShouldProcess(FileEvent) bool
-PostProcessor     → Name() string, Process(ctx, FileEvent, ExecutionResult) error
-LintChecker       → Lint(filePath) *LintResult
-```
-
-## Key Events (pkg/core/)
-
-```
-EngineEvent
-  ├── Type:      EventChange | EventCacheClear | EventError
-  ├── File:      string (path del archivo modificado)
-  ├── Changes:   int (cantidad de cambios en el batch)
-  ├── Commands:  string (drush commands ejecutados)
-  ├── ExitCode:  int
-  ├── Duration:  time.Duration
-  ├── SiteName:  string (multi-site)
-  └── Timestamp: time.Time
-```
-
-## EventBus Topics
-
-```
-file.change     → EngineEvent (cada cambio detectado)
-cache.clear     → EngineEvent (después de drush)
-error           → EngineEvent (error de lint/watcher)
-config.update   → (config reload)
-engine.start    → (orchestrator arrancó)
-engine.stop     → (orchestrator terminó)
-```
-
-## TUI (internal/ui/) — Bubble Tea
-
-```
-Model (struct)
-  ├── eventChan     ← core.EngineEvent (desde bridge)
-  ├── engineInfo    → Stats(), StartTime()
-  ├── status        → PID, Uptime, Changes, Clears, AllocMB
-  ├── events []eventLine (ring buffer 100)
-  ├── viewport      → scrollable event log
-  ├── input         → command input
-  ├── siteFilter / siteClears → multi-site filtering
-  ├── powerMode     → *PowerMode (animaciones)
-  └── ... (help, star, xdebug, training, etc.)
-
-Message types:
-  tickMsg           → cada 1s (refresh status, animaciones)
-  engineEventMsg    → evento del watcher
-  fsCompleteMsg     → filesystem scan completado
-  powerPulseMsg     → pulso de PowerMode
-
-Init():
-  tea.Batch(tickCmd, listenForEvents, textinput.Blink)
-
-Update():
-  WindowSizeMsg → layout recalculation
-  KeyMsg        → input, history, completions, f2, f4, ?, r, ctrl+x, etc.
-  engineEventMsg → pushEvent + powerMode.Punch(changes)
-  tickMsg       → updateStatus + powerMode.Tick() + render
-
-View():
-  JoinVertical(status, events, star?, xdebug?, input)
-  PowerMode modify border colors dinámicamente
+internal/metrics/metrics.go → type Stats struct {
+internal/metrics/metrics.go → type SnapshotData struct {
+internal/ui/powermode.go → type PowerLevel int
+internal/ui/powermode.go → type ParticleType int
+internal/ui/powermode.go → type Particle struct {
+internal/ui/powermode.go → type PowerMode struct {
+internal/ui/model.go → type Model struct {
+internal/ui/drupal_logo.go → type DrupalLogo struct{}
+internal/validate/validate.go → type Result struct {
+internal/validate/validate.go → type Entry struct {
+internal/app/eventbus/bus.go → type EventBus struct {
+internal/app/types.go → type WorkDir string
+internal/app/types.go → type DrupalRoot string
+internal/app/app.go → type RegisterFn func(i do.Injector) error
+internal/app/modules/orchestrator/engine.go → type Engine struct {
+internal/app/modules/orchestrator/engine.go → type EngineConfig struct {
+internal/drupal/profile.go → type Profile struct {
+internal/config/config.go → type Config struct {
+internal/config/config.go → type Manager struct {
+internal/training/training.go → type Suggestion struct {
+internal/utils/utils.go → type MemStats struct {
+internal/drush/sites.go → type Site struct {
+internal/drush/drush.go → type DrushResult struct {
+pkg/core/models.go → type Op int
+pkg/core/models.go → type FileEvent struct {
+pkg/core/models.go → type ExecutionResult struct {
+pkg/core/models.go → type EngineEventType int
+pkg/core/models.go → type EngineEvent struct {
+pkg/core/interfaces.go → type SiteInfo struct {
+pkg/core/lint.go → type LintResult struct {
+pkg/adapters/fsnotify_watcher.go → type WatcherOptions struct {
+pkg/adapters/fsnotify_watcher.go → type FSNotifyWatcher struct {
+pkg/adapters/hybrid_watcher.go → type HybridWatcher struct {
+pkg/adapters/lint_cache.go → type CachingLintChecker struct {
+pkg/adapters/php_lint.go → type PhpLintChecker struct{}
+pkg/adapters/phpcs_lint.go → type PhpCsLintChecker struct {
+pkg/adapters/yaml_lint.go → type YamlLintChecker struct{}
+pkg/adapters/polling_watcher.go → type PollingWatcher struct {
+pkg/adapters/regex_filter.go → type PatternFilter struct {
+pkg/adapters/regex_filter.go → type ExcludeFilter struct {
+pkg/adapters/regex_filter.go → type DotfileFilter struct{}
+pkg/adapters/command_lint.go → type CommandLintChecker struct {
+pkg/adapters/drush_executor.go → type DrushExecutor struct {
+pkg/adapters/drush_executor.go → type SiteAwareDrushExecutor struct {
 ```
 
-## PowerMode System (powermode.go)
-
+## Exported Functions
 ```
-PowerLevel: Normal(0-2) → Warm(3-5) → Hot(6-10) → Power(11+)
-
-Particles:
-  ├── ParticleSpark  → ✦ ✧ ⚡ ★ ♦  (rápidas, corta vida)
-  ├── ParticleFire   → 🔥 💥 ⚡     (ondulantes, media vida)
-  └── ParticleSmoke  → · ‧ ∘ ° ≈  (lentas, larga vida)
-
-Cooldown ❄:
-  ─ Sin eventos 3s → border azul, icono ❄
-  ─ Humo sube desde abajo (más si nivel era alto)
-  ─ 30 ticks de desvanecimiento
-
-Skull 💀:
-  ─ 50+ cambios en un batch → skull flota, border blanco/rojo
-  ─ 100+ → 2 skulls, 200+ → 3 skulls
-  ─ PowerMode maxea energía, explota partículas
-
-Events:
-  Punch(changes) → combo++, energía, partículas, skull check
-  Tick()         → decaimiento combo/energía, cooldown, animación partículas
-```
-
-## Adapter Implementations
-
-```
-Watcher:
-  FSNotifyWatcher   → fsnotify (natal)
-  PollingWatcher    → filepath.Walk cada N ms
-  HybridWatcher     → ambos + dedup 1s
-
-Executor:
-  DrushExecutor         → drush simple
-  SiteAwareDrushExecutor → drush multi-site con --uri
-
-LintChecker:
-  PhpLintChecker     → php -l
-  PhpCsLintChecker   → phpcs (Drupal standards)
-  YamlLintChecker    → yaml.Parse
-  CachingLintChecker → wrapper con SHA-1 + 5min TTL
-
-Filter:
-  PatternFilter   → match por extensión
-  ExcludeFilter   → exclude por substring
-  DotfileFilter   → exclude .*
-```
-
-## Exported Functions Index
-
-| Package | Function | Purpose |
-|---------|----------|---------|
-| config | `NewManager()` | Config manager |
-| config | `WritePid/RemovePid/CheckPid` | PID lifecycle |
-| config | `WriteStarttime/RemoveStarttime/GetStarttime` | Start time tracking |
-| drush | `GetCmd/ResetCmdCache` | Drush binary resolution |
-| drush | `Run/RunCacheClears/RunPostClearCommands` | Drush execution |
-| drush | `HealthCheck/PromptConfirm/NotifyOS` | Drush utilities |
-| drush | `LoadSitesYml/HasMultiSite/FilterSites` | Site alias management |
-| app | `New/Start/Stop/Done` | App lifecycle |
-| app | `NewContainer/Set/Get/MustGet` | DI container |
-| eventbus | `New/Subscribe/Publish` | Event bus |
-| ui | `NewModel/Run/RunContext` | TUI lifecycle |
-| ui | `NewPowerMode` | PowerMode |
-| gifbg | `New` | Create GIF background (loads file or default) |
-| gifbg | `Load/SetEnabled/Resize` | GIF lifecycle |
-| gifbg | `RowBGColor/AverageColor` | Per-row color sampling for compositing |
-| gifbg | `BGSequence` | ANSI 24-bit background sequence |
-| gifbg | `NextFrame/FrameDuration/FrameRows` | Frame animation |
-| core | various interfaces | Domain contracts |
-| adapters | various `New*` | Implementation factories |
-
-## Test Packages
-
-```
-internal/app/modules/orchestrator/ — engine tests
-internal/config/                  — config load/save, PID
-internal/drush/                   — command execution
-internal/health/                  — health check
-internal/metrics/                 — stats tracking
-internal/training/                — suggestion loading
-internal/ui/                      — model, powermode
-internal/ui/gifbg/                — [no test files]
-internal/utils/                   — formatting
-internal/validate/                — config validation
-pkg/adapters/                     — watchers, lint, filters
-```
-
-## Configuration (configs/config.yaml)
-
-```
-routes, patterns, debounce, commandsPerPattern, skipLint,
-lintCommands, phpCsStandard, watchMode (auto|fsnotify|poll|hybrid),
-pollInterval, eventBufferSize, gifBackground
+internal/app/app.go → func Setup(fns ...RegisterFn) (do.Injector, error) {
+internal/app/app.go → func Shutdown(i do.Injector, ctx context.Context) error {
+internal/app/eventbus/bus.go → func New() *EventBus {
+internal/app/modules/orchestrator/engine.go → func DefaultDebounce() int {
+internal/app/modules/orchestrator/engine.go → func NewEngine(cfg EngineConfig) *Engine {
+internal/app/modules/orchestrator/register.go → func Register(i do.Injector) error {
+internal/app/modules/orchestrator/register.go → func Run(i do.Injector, ctx context.Context) error {
+internal/app/modules/register.go → func RegisterExecutor(i do.Injector) error {
+internal/app/modules/register.go → func RegisterWatcher(i do.Injector) error {
+internal/app/modules/register.go → func(i do.Injector) error {
+internal/app/modules/ui/headless.go → func RunHeadless(ctx context.Context, i do.Injector, jsonMode bool) error {
+internal/app/modules/ui/headless.go → func RunHeadlessOn(ctx context.Context, bus *eventbus.EventBus, out io.Writer, jsonMode bool) error {
+internal/app/modules/ui/register.go → func Register(i do.Injector) error {
+internal/app/modules/ui/register.go → func Run(ctx context.Context, i do.Injector) error {
+internal/app/version.go → func PkgVersion() string {
+internal/config/config.go → func CheckPid(root string) (interface{}, error) {
+internal/config/config.go → func GetPidFile(root string) string {
+internal/config/config.go → func GetStarttime(root string) (int64, error) {
+internal/config/config.go → func NewManager() *Manager {
+internal/config/config.go → func RemovePid(root string) error {
+internal/config/config.go → func RemoveStarttime(root string) error {
+internal/config/config.go → func SaveLogoPreference(root string, show bool) error {
+internal/config/config.go → func WritePid(root string) error {
+internal/config/config.go → func WriteStarttime(root string) error {
+internal/drupal/profile.go → func DefaultDrushBase(runner string) string {
+internal/drupal/profile.go → func Detect(projectRoot string) Profile {
+internal/drupal/profile.go → func DetectPHPVersion() string {
+internal/drupal/profile.go → func DetectRunner(dir string) string {
+internal/drupal/profile.go → func DocrootBase(projectRoot, drupalRoot string) string {
+internal/drupal/profile.go → func ParseDrushVersion(out string) (string, int) {
+internal/drupal/profile.go → func ParsePHPVersion(out string) string {
+internal/drupal/profile.go → func ResetCache() {
+internal/drush/drush.go → func GetCmd(cfg DrushConfig) string {
+internal/drush/drush.go → func GetCmdForDir(cfg DrushConfig, dir string) string {
+internal/drush/drush.go → func HealthCheck(cfg DrushConfig) bool {
+internal/drush/drush.go → func NotifyOS(title, message string) {
+internal/drush/drush.go → func ResetCmdCache() {
+internal/drush/drush.go → func Run(drushBase string, args []string) DrushResult {
+internal/drush/drush.go → func RunCacheClears(cfg DrushConfig, commands []string) DrushResult {
+internal/drush/drush.go → func RunCacheClearsContext(ctx context.Context, cfg DrushConfig, commands []string, dir string) DrushResult {
+internal/drush/drush.go → func RunContext(ctx context.Context, drushBase string, args []string, dir string) DrushResult {
+internal/drush/sites.go → func FilterSites(all map[string]Site, include, exclude []string) map[string]Site {
+internal/drush/sites.go → func HasMultiSite(drupalRoot string) bool {
+internal/drush/sites.go → func LoadSitesYml(drupalRoot, projectRoot string) (map[string]Site, error) {
+internal/health/check.go → func Run(ctx context.Context) {
+internal/metrics/metrics.go → func Init() {
+internal/metrics/metrics.go → func RecordChange() {
+internal/metrics/metrics.go → func RecordClear(siteName string) {
+internal/metrics/metrics.go → func RecordError() {
+internal/metrics/metrics.go → func Save(path string) error {
+internal/metrics/metrics.go → func Snapshot() SnapshotData {
+internal/training/training.go → func Get() []Suggestion {
+internal/training/training.go → func Load(path string) error {
+internal/training/training.go → func Random() *Suggestion {
+internal/ui/drupal_logo.go → func NewDrupalLogo() *DrupalLogo {
+internal/ui/model.go → func NewModel(eventChan <-chan core.EngineEvent, info EngineInfo, root string, showLogo bool) *Model {
+internal/ui/powermode.go → func NewPowerMode() *PowerMode {
+internal/ui/tui.go → func Run(eventChan <-chan core.EngineEvent, info EngineInfo, root string, showLogo bool) error {
+internal/ui/tui.go → func RunContext(ctx context.Context, eventChan <-chan core.EngineEvent, info EngineInfo, root string, showLogo bool) error {
+internal/utils/utils.go → func Blue(s string) string   { return pterm.FgBlue.Sprint(s) }
+internal/utils/utils.go → func Bold(s string) string   { return pterm.Bold.Sprint(s) }
+internal/utils/utils.go → func ColorsEnabled() bool { return pterm.PrintColor }
+internal/utils/utils.go → func Cyan(s string) string   { return pterm.FgCyan.Sprint(s) }
+internal/utils/utils.go → func Dim(s string) string {
+internal/utils/utils.go → func FormatDuration(d time.Duration) string {
+internal/utils/utils.go → func GetMemStats(watchCount int64) MemStats {
+internal/utils/utils.go → func Green(s string) string  { return pterm.FgGreen.Sprint(s) }
+internal/utils/utils.go → func PrintHeader(title string) {
+internal/utils/utils.go → func PrintMemStats(s MemStats) {
+internal/utils/utils.go → func PrintSection(heading string, items []SectionItem) {
+internal/utils/utils.go → func Red(s string) string    { return pterm.FgRed.Sprint(s) }
+internal/utils/utils.go → func SetColorsEnabled(v bool) {
+internal/utils/utils.go → func Timestamp() string {
+internal/utils/utils.go → func Yellow(s string) string { return pterm.FgYellow.Sprint(s) }
+internal/validate/validate.go → func Validate(root string) Result {
+internal/xdebug/detect.go → func Detect() bool {
+internal/xdebug/detect.go → func Disable() error {
+pkg/adapters/command_lint.go → func NewCommandLintChecker(command, root string) *CommandLintChecker {
+pkg/adapters/command_lint.go → func ResolveCommandBinary(name, root string) (string, bool) {
+pkg/adapters/command_lint.go → func SplitCommand(command string) ([]string, error) {
+pkg/adapters/drush_executor.go → func NewDrushExecutor(cfg DrushConfig) *DrushExecutor {
+pkg/adapters/drush_executor.go → func NewSiteAwareDrushExecutor(cfg DrushConfig, siteName, uri string) *SiteAwareDrushExecutor {
+pkg/adapters/fsnotify_watcher.go → func DefaultSkipDirs() []string {
+pkg/adapters/fsnotify_watcher.go → func NewFSNotifyWatcherWithOpts(routes, skipDirs []string, opts WatcherOptions) (*FSNotifyWatcher, error) {
+pkg/adapters/hybrid_watcher.go → func NewHybridWatcher(fsnotify *FSNotifyWatcher, poll *PollingWatcher, dedupWindow time.Duration, opts WatcherOptions) *HybridWatcher {
+pkg/adapters/lint_cache.go → func NewCachingLintChecker(inner core.LintChecker) *CachingLintChecker {
+pkg/adapters/php_lint.go → func NewPhpLintChecker() *PhpLintChecker {
+pkg/adapters/phpcs_lint.go → func NewPhpCsLintChecker(standard string) *PhpCsLintChecker {
+pkg/adapters/phpcs_lint.go → func NewPhpCsLintCheckerAtRoot(standard, root string) *PhpCsLintChecker {
+pkg/adapters/polling_watcher.go → func NewPollingWatcherWithOpts(routes, skipDirs []string, interval time.Duration, opts WatcherOptions) *PollingWatcher {
+pkg/adapters/regex_filter.go → func NewDotfileFilter() *DotfileFilter {
+pkg/adapters/regex_filter.go → func NewExcludeFilter(excludes []string) *ExcludeFilter {
+pkg/adapters/regex_filter.go → func NewPatternFilter(patterns []string) *PatternFilter {
+pkg/adapters/slog_logger.go → func NewDiscardLogger() *slog.Logger {
+pkg/adapters/yaml_lint.go → func NewYamlLintChecker() *YamlLintChecker {
+pkg/core/lint.go → func LintWithContext(ctx context.Context, checker LintChecker, filePath string) *LintResult {
 ```

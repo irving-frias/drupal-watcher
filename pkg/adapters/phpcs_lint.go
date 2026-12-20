@@ -96,10 +96,6 @@ func isPHPLintExtension(ext string) bool {
 	}
 }
 
-func detectDrupalStandard() string {
-	return detectDrupalStandardAtRoot("", "")
-}
-
 func detectDrupalStandardAtRoot(root, phpcsBin string) string {
 	return detectDrupalStandardAtRootContext(context.Background(), root, phpcsBin)
 }

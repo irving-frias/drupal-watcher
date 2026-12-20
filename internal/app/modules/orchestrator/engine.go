@@ -239,26 +239,6 @@ func (e *Engine) scheduleLazyRebuild(files map[string]struct{}, dispFile string)
 	})
 }
 
-func (e *Engine) flushLazyRebuild() {
-	e.lazyMu.Lock()
-	if e.lazyTimer != nil {
-		e.lazyTimer.Stop()
-		e.lazyTimer = nil
-	}
-	if !e.lazyPending {
-		e.lazyMu.Unlock()
-		return
-	}
-	e.lazyPending = false
-	files := e.lazyFiles
-	e.lazyFiles = make(map[string]struct{})
-	e.lazyMu.Unlock()
-
-	if len(files) > 0 {
-		e.executeCacheClear(files, "")
-	}
-}
-
 func (e *Engine) processBatch() {
 	if e.stopping.Load() {
 		return

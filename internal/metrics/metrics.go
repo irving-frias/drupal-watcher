@@ -11,14 +11,14 @@ import (
 type Stats struct {
 	mu sync.Mutex
 
-	StartTime      time.Time         `json:"startTime"`
-	TotalChanges   int64             `json:"totalChanges"`
-	TotalClears    int64             `json:"totalClears"`
-	ClearsPerSite  map[string]int64  `json:"clearsPerSite"`
-	ChangesPerMin  []int64           `json:"changesPerMin"`
-	Errors         int64             `json:"errors"`
-	lastMinute     int
-	currentMinute  int64
+	StartTime     time.Time        `json:"startTime"`
+	TotalChanges  int64            `json:"totalChanges"`
+	TotalClears   int64            `json:"totalClears"`
+	ClearsPerSite map[string]int64 `json:"clearsPerSite"`
+	ChangesPerMin []int64          `json:"changesPerMin"`
+	Errors        int64            `json:"errors"`
+	lastMinute    int
+	currentMinute int64
 }
 
 var global Stats
@@ -74,9 +74,9 @@ func Snapshot() SnapshotData {
 		sites[k] = v
 	}
 	return SnapshotData{
-		Uptime:       time.Since(global.StartTime),
-		TotalChanges: global.TotalChanges,
-		TotalClears:  global.TotalClears,
+		Uptime:        time.Since(global.StartTime),
+		TotalChanges:  global.TotalChanges,
+		TotalClears:   global.TotalClears,
 		ClearsPerSite: sites,
 		ChangesPerMin: cp,
 		CurrentMinute: global.currentMinute,
@@ -115,6 +115,6 @@ func Save(path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return json.NewEncoder(f).Encode(snap)
 }

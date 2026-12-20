@@ -17,8 +17,6 @@ type fsCompleteMsg struct {
 	completions []string
 }
 
-type powerPulseMsg struct{}
-
 type twigDebugResultMsg struct {
 	mode   string
 	result drush.DrushResult

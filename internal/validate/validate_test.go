@@ -3,6 +3,7 @@ package validate
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,6 +32,45 @@ func TestValidateCommand(t *testing.T) {
 		got := validateCommand(tc.cmd)
 		if got != tc.want {
 			t.Errorf("validateCommand(%q) = %v, want %v", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+func TestValidateLintExtension(t *testing.T) {
+	cases := map[string]bool{
+		".php":        true,
+		".html.twig":  true,
+		".info.yml":   true,
+		".tpl.php":    true,
+		".my-ext_2":   true,
+		"php":         false,
+		"":            false,
+		".":           false,
+		".php/evil":   false,
+		".php ":       false,
+		"..php":       false,
+		".php;rm -rf": false,
+	}
+	for ext, want := range cases {
+		if got := validLintExtension(ext); got != want {
+			t.Errorf("validLintExtension(%q) = %v, want %v", ext, got, want)
+		}
+	}
+}
+
+func TestValidatePostClearCommand(t *testing.T) {
+	if ok, msg := validatePostClearCommand("  "); !ok || !strings.Contains(msg, "Ignored") {
+		t.Errorf("expected empty command to be ignored, got ok=%v msg=%q", ok, msg)
+	}
+	if ok, msg := validatePostClearCommand("echo ok && true"); !ok {
+		t.Errorf("expected valid command, got msg=%q", msg)
+	}
+	if ok, msg := validatePostClearCommand("echo hi\x00there"); ok {
+		t.Errorf("expected NUL byte to be rejected, got msg=%q", msg)
+	}
+	if _, err := exec.LookPath("sh"); err == nil {
+		if ok, msg := validatePostClearCommand(`echo "unterminated`); ok || !strings.Contains(msg, "Invalid shell syntax") {
+			t.Errorf("expected unterminated quote failure, got ok=%v msg=%q", ok, msg)
 		}
 	}
 }

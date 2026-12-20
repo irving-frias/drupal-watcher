@@ -198,7 +198,7 @@ func gatherDirs(routes []string, skipDirs []string) []string {
 		if err != nil {
 			continue
 		}
-		filepath.WalkDir(abs, func(path string, d os.DirEntry, err error) error {
+		_ = filepath.WalkDir(abs, func(path string, d os.DirEntry, err error) error {
 			if err != nil || !d.IsDir() {
 				return nil
 			}

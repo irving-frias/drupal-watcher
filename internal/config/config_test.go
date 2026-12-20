@@ -129,7 +129,9 @@ func TestLoadConfigInvalidJSON(t *testing.T) {
 	tmp := t.TempDir()
 	m := config.NewManager()
 
-	os.WriteFile(filepath.Join(tmp, "watcher.config.json"), []byte("{invalid"), 0644)
+	if err := os.WriteFile(filepath.Join(tmp, "watcher.config.json"), []byte("{invalid"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	// Should fall back to defaults without error
 	cfg, err := m.LoadConfig(tmp)
@@ -241,8 +243,8 @@ func TestPIDWriteAndCheck(t *testing.T) {
 func TestPIDRemove(t *testing.T) {
 	tmp := t.TempDir()
 
-	config.WritePid(tmp)
-	config.RemovePid(tmp)
+	_ = config.WritePid(tmp)
+	_ = config.RemovePid(tmp)
 
 	status, err := config.CheckPid(tmp)
 	if err != nil {
@@ -268,7 +270,7 @@ func TestStarttime(t *testing.T) {
 		t.Errorf("expected positive starttime, got %d", st)
 	}
 
-	config.RemoveStarttime(tmp)
+	_ = config.RemoveStarttime(tmp)
 	st, err = config.GetStarttime(tmp)
 	if err != nil {
 		t.Fatal(err)

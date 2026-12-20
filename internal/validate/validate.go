@@ -152,9 +152,26 @@ func Validate(root string) Result {
 
 	// Validate LintCommands
 	for _, ext := range sortedMapKeys(cfg.LintCommands) {
+		field := fmt.Sprintf("lintCommands[%s]", ext)
+		if !validLintExtension(ext) {
+			res.Entries = append(res.Entries, Entry{Field: field, Message: fmt.Sprintf("Invalid lint extension %q (expected format like .php or .html.twig)", ext)})
+			res.Pass = false
+			continue
+		}
 		cmd := cfg.LintCommands[ext]
 		ok, msg := validateLintCommand(cmd, root)
-		field := fmt.Sprintf("lintCommands[%s]", ext)
+		if ok {
+			res.Entries = append(res.Entries, Entry{Field: field, Message: msg, OK: true})
+		} else {
+			res.Entries = append(res.Entries, Entry{Field: field, Message: msg})
+			res.Pass = false
+		}
+	}
+
+	// Validate PostClearCommands
+	for i, cmd := range cfg.PostClearCommands {
+		field := fmt.Sprintf("postClearCommands[%d]", i)
+		ok, msg := validatePostClearCommand(cmd)
 		if ok {
 			res.Entries = append(res.Entries, Entry{Field: field, Message: msg, OK: true})
 		} else {
@@ -203,6 +220,36 @@ func validateCommand(cmd string) bool {
 		return true
 	}
 	return strings.HasPrefix(cmd, "php ") || cmd == "php -l" || cmd == "yaml"
+}
+
+var lintExtensionRe = regexp.MustCompile(`^\.[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9][A-Za-z0-9_-]*)*$`)
+
+func validLintExtension(ext string) bool {
+	return lintExtensionRe.MatchString(ext)
+}
+
+// validatePostClearCommand checks that a post-clear shell command is not
+// empty garbage and, when a POSIX shell is available, parses without syntax
+// errors.
+func validatePostClearCommand(cmd string) (bool, string) {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return true, "Ignored (empty command)"
+	}
+	if strings.ContainsRune(cmd, '\x00') {
+		return false, "Invalid post-clear command: contains a NUL byte"
+	}
+	if sh, err := exec.LookPath("sh"); err == nil {
+		out, err := exec.Command(sh, "-n", "-c", cmd).CombinedOutput()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if msg == "" {
+				msg = err.Error()
+			}
+			return false, fmt.Sprintf("Invalid shell syntax: %s", msg)
+		}
+	}
+	return true, cmd
 }
 
 func sortedMapKeys(m map[string]string) []string {

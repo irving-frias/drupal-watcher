@@ -65,7 +65,9 @@ func RunHeadlessOn(ctx context.Context, bus *eventbus.EventBus, out io.Writer, j
 				line = formatEventText(evt)
 			}
 			if line != "" {
-				fmt.Fprintln(out, line)
+				if _, err := fmt.Fprintln(out, line); err != nil {
+					return err
+				}
 			}
 		}
 	}

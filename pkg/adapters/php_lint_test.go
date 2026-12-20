@@ -17,7 +17,9 @@ func TestPhpLintChecker_ValidPHP(t *testing.T) {
 
 	dir := t.TempDir()
 	file := filepath.Join(dir, "test.php")
-	os.WriteFile(file, []byte("<?php\n$foo = 'bar';\n"), 0644)
+	if err := os.WriteFile(file, []byte("<?php\n$foo = 'bar';\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := checker.Lint(file)
 	if result != nil {
@@ -38,7 +40,9 @@ func TestPhpLintChecker_InvalidPHP(t *testing.T) {
 
 	dir := t.TempDir()
 	file := filepath.Join(dir, "invalid.php")
-	os.WriteFile(file, []byte("<?php\n$foo = ;\n"), 0644)
+	if err := os.WriteFile(file, []byte("<?php\n$foo = ;\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := checker.Lint(file)
 	if result == nil {
@@ -69,7 +73,9 @@ func TestPhpLintChecker_EmptyFile(t *testing.T) {
 
 	dir := t.TempDir()
 	file := filepath.Join(dir, "empty.php")
-	os.WriteFile(file, nil, 0644)
+	if err := os.WriteFile(file, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := checker.Lint(file)
 	// php -l may accept empty files as valid; we just verify no crash

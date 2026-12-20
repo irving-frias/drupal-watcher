@@ -48,7 +48,7 @@ func main() {
 		}
 	}
 	if noColor {
-		os.Setenv("NO_COLOR", "1")
+		_ = os.Setenv("NO_COLOR", "1")
 	}
 	utils.SetColorsEnabled(!noColor)
 	if jsonOut {
@@ -107,7 +107,7 @@ func main() {
 		if err := app.Shutdown(i, shutdownCtx); err != nil {
 			fmt.Fprintf(os.Stderr, "Shutdown: %v\n", err)
 		}
-		config.RemovePid(root)
+		_ = config.RemovePid(root)
 	}()
 
 	if err := config.WritePid(root); err != nil {

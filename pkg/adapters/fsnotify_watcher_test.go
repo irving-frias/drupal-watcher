@@ -21,7 +21,7 @@ func TestFSNotifyWatcher_Creation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create watcher: %v", err)
 	}
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 }
 
 func TestFSNotifyWatcher_WithOpts(t *testing.T) {
@@ -37,7 +37,7 @@ func TestFSNotifyWatcher_WithOpts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create watcher: %v", err)
 	}
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 }
 
 func TestFSNotifyWatcher_DefaultSkipDirs(t *testing.T) {
@@ -66,7 +66,7 @@ func TestFSNotifyWatcher_NewDirectoryAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer watcher.Close()
+	defer func() { _ = watcher.Close() }()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	events, errs := watcher.Start(ctx)

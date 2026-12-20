@@ -372,7 +372,7 @@ func bindEnv(v *viper.Viper) {
 		"showLogo":        "DRUPAL_WATCHER_SHOW_LOGO",
 	}
 	for key, env := range envKeys {
-		v.BindEnv(key, env)
+		_ = v.BindEnv(key, env)
 	}
 }
 
@@ -454,7 +454,7 @@ func (m *Manager) LoadConfig(root string) (Config, error) {
 					}
 				}
 			}
-			m.SaveConfig(parsed, r)
+			_ = m.SaveConfig(parsed, r)
 		}
 	}
 
@@ -462,7 +462,7 @@ func (m *Manager) LoadConfig(root string) (Config, error) {
 
 	// Save config if migration fixed outdated commands, so the fix persists
 	if commandsNeedMigration(parsed.CommandsPerPattern) {
-		m.SaveConfig(cfg, r)
+		_ = m.SaveConfig(cfg, r)
 	}
 
 	m.setCachedConfig(r, &cfg)

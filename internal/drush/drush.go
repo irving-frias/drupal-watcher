@@ -313,5 +313,5 @@ func runPostClearCommands(ctx context.Context, commands []string, dir string) st
 }
 
 func NotifyOS(title, message string) {
-	beeep.Notify(title, message, "")
+	_ = beeep.Notify(title, message, "")
 }

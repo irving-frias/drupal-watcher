@@ -31,6 +31,10 @@ jobs:
           path: coverage.out
       - name: Vet
         run: go vet ./...
+      - name: Lint
+        uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16.0
       - name: Check installer script
         run: php -l bin/install.php
 

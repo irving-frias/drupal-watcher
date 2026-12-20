@@ -21,7 +21,7 @@ func testHealthPath() string {
 }
 
 func cleanupHealthFile() {
-	os.Remove(testHealthPath())
+	_ = os.Remove(testHealthPath())
 }
 
 func TestHealthFileWritten(t *testing.T) {
@@ -103,5 +103,3 @@ func TestHealthFilePath(t *testing.T) {
 		t.Errorf("expected 'health', got %s", base)
 	}
 }
-
-

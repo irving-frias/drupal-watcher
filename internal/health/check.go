@@ -12,7 +12,7 @@ const defaultInterval = 30 * time.Second
 
 func Run(ctx context.Context) {
 	p := healthPath()
-	os.MkdirAll(filepath.Dir(p), 0700)
+	_ = os.MkdirAll(filepath.Dir(p), 0700)
 
 	ticker := time.NewTicker(defaultInterval)
 	defer ticker.Stop()
@@ -21,7 +21,7 @@ func Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			os.Remove(p)
+			_ = os.Remove(p)
 			return
 		case <-ticker.C:
 			write(p)
@@ -30,7 +30,7 @@ func Run(ctx context.Context) {
 }
 
 func write(p string) {
-	os.WriteFile(p, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0644)
+	_ = os.WriteFile(p, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0644)
 }
 
 func healthPath() string {

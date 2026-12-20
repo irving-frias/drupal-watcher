@@ -64,7 +64,7 @@ func PrintSection(heading string, items []SectionItem) {
 		}
 	}
 	if len(data) > 0 {
-		pterm.DefaultTable.WithHasHeader().WithData(data).Render()
+		_ = pterm.DefaultTable.WithHasHeader().WithData(data).Render()
 	}
 }
 

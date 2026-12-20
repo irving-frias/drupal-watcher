@@ -42,7 +42,7 @@ You can validate your configuration and environment with:
 vendor/bin/drupal-watcher validate
 ```
 
-This checks YAML syntax, Drupal root, detected Drupal/PHP/Drush versions, runner (DDEV/Lando), watched routes, drush, PHPCS, sites, `commandsPerPattern`, and `lintCommands`. Use `vendor/bin/drupal-watcher validate --json` for machine-readable output in CI.
+This checks YAML syntax, Drupal root, detected Drupal/PHP/Drush versions, runner (DDEV/Lando), watched routes, drush, PHPCS, sites, `commandsPerPattern`, `lintCommands` (including extension key format and executable availability), and `postClearCommands` (including shell syntax where `sh` is available). Use `vendor/bin/drupal-watcher validate --json` for machine-readable output in CI.
 
 The TUI opens automatically. Events appear in real-time, and you can type commands at the prompt:
 
@@ -302,10 +302,10 @@ The following settings can be overridden via environment variables with the `DRU
 | `sites`               | Site names to watch in multi-site setups (resolved via Drush site aliases) |
 | `notify`              | Send a desktop notification after a successful cache clear   |
 | `skipLint`            | Start with lint checking disabled before cache clear (`lint on` in the TUI enables it for the session) |
-| `lintCommands`        | Per-extension lint commands (default: `php -l` for PHP, built-in YAML parser via `yaml`). Custom commands run from the project root and receive the file path via `{file}` or as the final argument when the placeholder is omitted. Relative executables are resolved against the project root and its parent before `PATH`. Compound suffixes (e.g. `.html.twig`, `.info.yml`) take precedence over shorter extensions. User entries are merged over defaults; set an empty value (`""`) to disable linting for an extension. Only checks files inside `routes`. |
+| `lintCommands`        | Per-extension lint commands (default: `php -l` for PHP, built-in YAML parser via `yaml`). Keys must be dotted extensions such as `.php`, `.html.twig`, or `.info.yml`. Custom commands run from the project root and receive the file path via `{file}` or as the final argument when the placeholder is omitted. Relative executables are resolved against the project root and its parent before `PATH`. Compound suffixes (e.g. `.html.twig`, `.info.yml`) take precedence over shorter extensions. User entries are merged over defaults; set an empty value (`""`) to disable linting for an extension. Only checks files inside `routes`. |
 | `lintTimeoutMs`       | Maximum time in milliseconds for each lint command before it is cancelled (default: `30000`). |
 | `phpCsStandard`       | PHPCS standard for PHP linting, e.g. `"auto"`, `"Drupal"`, `"DrupalStrict"`, or a project ruleset path. When set, PHP files are checked with `php -l` followed by `phpcs`. `"auto"` prefers `phpcs.xml`, `phpcs.xml.dist`, `.phpcs.xml`, or `.phpcs.xml.dist`, then selects `Drupal` if installed. Empty string (default) keeps `php -l` only. |
-| `postClearCommands`   | Shell commands executed after each successful cache clear (leave empty to disable) |
+| `postClearCommands`   | Shell commands executed after each successful cache clear (leave empty to disable). `validate` checks shell syntax when `sh` is available. |
 | `eventBufferSize`     | Buffered engine events waiting for the TUI (default: 500). A full buffer applies backpressure instead of silently dropping events. |
 | `watchMode`           | File watching mode: `auto`, `fsnotify`, `poll`, `hybrid`     |
 | `pollInterval`        | Polling interval in ms (default 2000, only used in poll/hybrid modes) |
@@ -353,7 +353,7 @@ Config via `watchMode` in `configs/config.yaml` (or legacy `watcher.config.json`
      .theme: ""
    ```
 
-   Relative executables such as `vendor/bin/phpstan` are resolved against the project root and its parent, then `PATH`. `php -l` and `yaml` keep using the built-in checkers (including `phpCsStandard` behavior for PHP). An empty value disables linting for that extension, and `drupal-watcher validate` reports malformed commands or missing executables. Each lint command is cancelled after `lintTimeoutMs` (default 30s) so a stuck analyzer cannot block cache clears.
+   Relative executables such as `vendor/bin/phpstan` are resolved against the project root and its parent, then `PATH`. `php -l` and `yaml` keep using the built-in checkers (including `phpCsStandard` behavior for PHP). An empty value disables linting for that extension, and `drupal-watcher validate` reports invalid extension keys, malformed commands, or missing executables. Each lint command is cancelled after `lintTimeoutMs` (default 30s) so a stuck analyzer cannot block cache clears.
 5. Compatible cache clear commands are merged into a single `drush` call (e.g. `drush cc render,plugin,css-js`)
 6. If any change requires a full rebuild (`cr`), it applies a **lazy rebuild** — a separate 2-second debounce timer accumulates all changes and executes a single `drush cr` at the end of the burst, avoiding redundant full rebuilds
 7. Drush output is displayed in the TUI or printed to the terminal

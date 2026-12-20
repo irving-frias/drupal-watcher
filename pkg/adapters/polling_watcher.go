@@ -143,7 +143,7 @@ func (w *PollingWatcher) rescan() error {
 func (w *PollingWatcher) scan() dirSnapshot {
 	snap := make(dirSnapshot)
 	for _, route := range w.routes {
-		filepath.WalkDir(route, func(path string, d fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(route, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}

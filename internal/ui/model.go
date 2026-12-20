@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -51,8 +50,8 @@ func writeStarDismissed(root string) {
 	if p == "" {
 		return
 	}
-	os.MkdirAll(filepath.Dir(p), 0700)
-	os.WriteFile(p, nil, 0644)
+	_ = os.MkdirAll(filepath.Dir(p), 0700)
+	_ = os.WriteFile(p, nil, 0644)
 }
 
 const eventBufferSize = 100
@@ -145,7 +144,6 @@ type Model struct {
 	filterInput     textinput.Model
 
 	trainingSuggestion *training.Suggestion
-	trainingInitOnce   sync.Once
 
 	powerMode *PowerMode
 
@@ -201,7 +199,7 @@ func NewModel(eventChan <-chan core.EngineEvent, info EngineInfo, root string, s
 
 func (m *Model) Init() tea.Cmd {
 	trainingPath := filepath.Join(cacheDir(), "training.json")
-	training.Load(trainingPath)
+	_ = training.Load(trainingPath)
 
 	cmds := []tea.Cmd{
 		tickCmd(),

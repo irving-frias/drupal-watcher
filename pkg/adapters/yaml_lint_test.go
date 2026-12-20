@@ -14,7 +14,9 @@ func TestYamlLintChecker_ValidYAML(t *testing.T) {
 
 	dir := t.TempDir()
 	file := filepath.Join(dir, "test.yml")
-	os.WriteFile(file, []byte("key: value\nlist:\n  - one\n  - two\n"), 0644)
+	if err := os.WriteFile(file, []byte("key: value\nlist:\n  - one\n  - two\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := checker.Lint(file)
 	if result != nil {
@@ -27,7 +29,9 @@ func TestYamlLintChecker_ValidYAML_YamlExtension(t *testing.T) {
 
 	dir := t.TempDir()
 	file := filepath.Join(dir, "test.yaml")
-	os.WriteFile(file, []byte("foo: bar\n"), 0644)
+	if err := os.WriteFile(file, []byte("foo: bar\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := checker.Lint(file)
 	if result != nil {
@@ -40,7 +44,9 @@ func TestYamlLintChecker_InvalidYAML(t *testing.T) {
 
 	dir := t.TempDir()
 	file := filepath.Join(dir, "invalid.yml")
-	os.WriteFile(file, []byte("key: [value\n"), 0644)
+	if err := os.WriteFile(file, []byte("key: [value\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := checker.Lint(file)
 	if result == nil {

@@ -78,7 +78,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "ctrl+x":
 			if m.xdebugActive {
-				go xdebug.Disable()
+				go func() { _ = xdebug.Disable() }()
 				m.xdebugActive = false
 				m.pushLocal(eventLine{
 					Timestamp: time.Now().Format("15:04:05"),
@@ -469,7 +469,7 @@ func scanFSForCompletion(root string) tea.Cmd {
 		done := make(chan []string, 1)
 		go func() {
 			var dirs []string
-			filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 				if err != nil {
 					return filepath.SkipDir
 				}
@@ -750,7 +750,7 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 				if !first {
 					sb.WriteString(", ")
 				}
-				sb.WriteString(fmt.Sprintf("%s: %d", cyan.Render(name), count))
+				fmt.Fprintf(&sb, "%s: %d", cyan.Render(name), count)
 				first = false
 			}
 			m.pushLocal(eventLine{
@@ -789,7 +789,7 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 		if m.showLogo {
 			status = "enabled"
 		}
-		config.SaveLogoPreference(m.root, m.showLogo)
+		_ = config.SaveLogoPreference(m.root, m.showLogo)
 		m.pushLocal(eventLine{
 			Timestamp: time.Now().Format("15:04:05"),
 			Content:   "Drupal logo " + status,

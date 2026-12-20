@@ -44,7 +44,6 @@ var (
 
 	green  = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
 	red    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
-	blue   = lipgloss.NewStyle().Foreground(lipgloss.Color("33"))
 	yellow = lipgloss.NewStyle().Foreground(lipgloss.Color("220"))
 	cyan   = lipgloss.NewStyle().Foreground(lipgloss.Color("51"))
 	dim    = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))

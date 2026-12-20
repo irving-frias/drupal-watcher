@@ -28,5 +28,9 @@ func Setup(fns ...RegisterFn) (do.Injector, error) {
 
 // Shutdown gracefully stops all services that implement Shutdowner.
 func Shutdown(i do.Injector, ctx context.Context) error {
-	return i.ShutdownWithContext(ctx)
+	report := i.ShutdownWithContext(ctx)
+	if report == nil || len(report.Errors) == 0 {
+		return nil
+	}
+	return report
 }

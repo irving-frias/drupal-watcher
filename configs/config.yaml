@@ -7,6 +7,9 @@ patterns:
   - .inc
   - .yml
   - .module
+  - .install
+  - .profile
+  - .engine
   - .theme
   - .php
   - .info.yml
@@ -14,6 +17,9 @@ patterns:
   - .routing.yml
   - .permissions.yml
   - .links.menu.yml
+  - .libraries.yml
+  - .breakpoints.yml
+  - .recipe.yml
   - .css
   - .js
 excludePatterns: []

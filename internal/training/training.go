@@ -29,7 +29,7 @@ func Load(path string) error {
 		}
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if err := json.NewDecoder(f).Decode(&suggestions); err != nil {
 		suggestions = defaultSuggestions()
 		return nil
@@ -132,6 +132,6 @@ func saveDefaults(path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return json.NewEncoder(f).Encode(suggestions)
 }

@@ -25,9 +25,7 @@ func sparkline(vals []float64, max int) string {
 	if mx == 0 {
 		mx = 1
 	}
-	n := len(vals)
-	if n > max {
-		n = max
+	if len(vals) > max {
 		vals = vals[len(vals)-max:]
 	}
 	var b strings.Builder
@@ -127,14 +125,6 @@ func (m *Model) renderStatus() string {
 	)
 }
 
-func truncateANSI(s string, maxW int) string {
-	w := ansi.StringWidth(s)
-	if w <= maxW {
-		return s
-	}
-	return ansi.Truncate(s, maxW, "")
-}
-
 func (m *Model) renderEvents() string {
 	if len(m.events) == 0 {
 		return dim.Render("Waiting for file changes...")
@@ -200,40 +190,40 @@ func (m *Model) renderHelp() string {
 	b.WriteString(bold.Render("  drupal-watcher — Commands"))
 	b.WriteString("\n" + dim.Render("  ───────────────────────────────────"))
 	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf("\n  %s    Show watcher status and runtime stats", green.Render("status")))
-	b.WriteString(fmt.Sprintf("\n  %s      Show clear counts per site", green.Render("stats")))
-	b.WriteString(fmt.Sprintf("\n  %s  <site>          Filter events by site name", green.Render("filter")))
-	b.WriteString(fmt.Sprintf("\n  %s  ext <.ext>      Filter events by file extension", green.Render("filter")))
-	b.WriteString(fmt.Sprintf("\n  %s  type <kind>     Filter by type: change, clear, error", green.Render("filter")))
-	b.WriteString(fmt.Sprintf("\n  %s  clear           Remove all active filters", green.Render("filter")))
-	b.WriteString(fmt.Sprintf("\n  %s       Clear the event log", green.Render("clear")))
-	b.WriteString(fmt.Sprintf("\n  %s        Copy the last error, clear output, or event", green.Render("copy")))
-	b.WriteString(fmt.Sprintf("\n  %s       Pause/resume event log updates", green.Render("pause")))
-	b.WriteString(fmt.Sprintf("\n  %s on|off  Toggle linting for this session", green.Render("lint")))
-	b.WriteString(fmt.Sprintf("\n  %s on|off  Toggle Twig debug mode via drush", green.Render("twig:debug")))
-	b.WriteString(fmt.Sprintf("\n  %s       Show this help", green.Render("help")))
-	b.WriteString(fmt.Sprintf("\n  %s        Stop the watcher and exit", green.Render("stop")))
-	b.WriteString(fmt.Sprintf("\n  %s        Open GitHub star page", green.Render("star")))
-	b.WriteString(fmt.Sprintf("\n  %s     Permanently dismiss star banner", green.Render("dismiss")))
-	b.WriteString(fmt.Sprintf("\n  %s        Toggle Drupal logo side panel", green.Render("logo")))
-	b.WriteString(fmt.Sprintf("\n  %s    Toggle PowerMode visual effects", green.Render("powermode")))
+	fmt.Fprintf(&b, "\n  %s    Show watcher status and runtime stats", green.Render("status"))
+	fmt.Fprintf(&b, "\n  %s      Show clear counts per site", green.Render("stats"))
+	fmt.Fprintf(&b, "\n  %s  <site>          Filter events by site name", green.Render("filter"))
+	fmt.Fprintf(&b, "\n  %s  ext <.ext>      Filter events by file extension", green.Render("filter"))
+	fmt.Fprintf(&b, "\n  %s  type <kind>     Filter by type: change, clear, error", green.Render("filter"))
+	fmt.Fprintf(&b, "\n  %s  clear           Remove all active filters", green.Render("filter"))
+	fmt.Fprintf(&b, "\n  %s       Clear the event log", green.Render("clear"))
+	fmt.Fprintf(&b, "\n  %s        Copy the last error, clear output, or event", green.Render("copy"))
+	fmt.Fprintf(&b, "\n  %s       Pause/resume event log updates", green.Render("pause"))
+	fmt.Fprintf(&b, "\n  %s on|off  Toggle linting for this session", green.Render("lint"))
+	fmt.Fprintf(&b, "\n  %s on|off  Toggle Twig debug mode via drush", green.Render("twig:debug"))
+	fmt.Fprintf(&b, "\n  %s       Show this help", green.Render("help"))
+	fmt.Fprintf(&b, "\n  %s        Stop the watcher and exit", green.Render("stop"))
+	fmt.Fprintf(&b, "\n  %s        Open GitHub star page", green.Render("star"))
+	fmt.Fprintf(&b, "\n  %s     Permanently dismiss star banner", green.Render("dismiss"))
+	fmt.Fprintf(&b, "\n  %s        Toggle Drupal logo side panel", green.Render("logo"))
+	fmt.Fprintf(&b, "\n  %s    Toggle PowerMode visual effects", green.Render("powermode"))
 	b.WriteString("\n" + dim.Render("  Keys"))
 	b.WriteString("\n" + dim.Render("  ───────────────────────────────────"))
-	b.WriteString(fmt.Sprintf("\n  %s    Quit", dim.Render("ctrl+c / ctrl+d")))
-	b.WriteString(fmt.Sprintf("\n  %s   Page up/down in event log", dim.Render("pgup / pgdn")))
-	b.WriteString(fmt.Sprintf("\n  %s    Scroll to top (empty input)", dim.Render("home")))
-	b.WriteString(fmt.Sprintf("\n  %s   Toggle auto-scroll (empty input)", dim.Render("end")))
-	b.WriteString(fmt.Sprintf("\n  %s         Toggle this help (empty input) / Esc", dim.Render("?")))
-	b.WriteString(fmt.Sprintf("\n  %s    Navigate command history", dim.Render("↑ / ↓")))
-	b.WriteString(fmt.Sprintf("\n  %s         Mouse wheel to scroll", dim.Render("scroll")))
-	b.WriteString(fmt.Sprintf("\n  %s Tab   Complete commands / site names", dim.Render("tab")))
-	b.WriteString(fmt.Sprintf("\n  %s  Insert  File system path scan completion", dim.Render("insert")))
-	b.WriteString(fmt.Sprintf("\n  %s Delete  Cancel pending completions", dim.Render("delete")))
-	b.WriteString(fmt.Sprintf("\n  %s   F2     Open extension filter panel", dim.Render("f2")))
-	b.WriteString(fmt.Sprintf("\n  %s   r      Context-aware training suggestion (empty input)", dim.Render("r")))
-	b.WriteString(fmt.Sprintf("\n  %s   p      Pause/resume the event log (empty input)", dim.Render("p")))
-	b.WriteString(fmt.Sprintf("\n  %s   F4     Toggle PowerMode effects", dim.Render("f4")))
-	b.WriteString(fmt.Sprintf("\n  %s Ctrl+X   Disable Xdebug if detected", dim.Render("ctrl+x")))
+	fmt.Fprintf(&b, "\n  %s    Quit", dim.Render("ctrl+c / ctrl+d"))
+	fmt.Fprintf(&b, "\n  %s   Page up/down in event log", dim.Render("pgup / pgdn"))
+	fmt.Fprintf(&b, "\n  %s    Scroll to top (empty input)", dim.Render("home"))
+	fmt.Fprintf(&b, "\n  %s   Toggle auto-scroll (empty input)", dim.Render("end"))
+	fmt.Fprintf(&b, "\n  %s         Toggle this help (empty input) / Esc", dim.Render("?"))
+	fmt.Fprintf(&b, "\n  %s    Navigate command history", dim.Render("↑ / ↓"))
+	fmt.Fprintf(&b, "\n  %s         Mouse wheel to scroll", dim.Render("scroll"))
+	fmt.Fprintf(&b, "\n  %s Tab   Complete commands / site names", dim.Render("tab"))
+	fmt.Fprintf(&b, "\n  %s  Insert  File system path scan completion", dim.Render("insert"))
+	fmt.Fprintf(&b, "\n  %s Delete  Cancel pending completions", dim.Render("delete"))
+	fmt.Fprintf(&b, "\n  %s   F2     Open extension filter panel", dim.Render("f2"))
+	fmt.Fprintf(&b, "\n  %s   r      Context-aware training suggestion (empty input)", dim.Render("r"))
+	fmt.Fprintf(&b, "\n  %s   p      Pause/resume the event log (empty input)", dim.Render("p"))
+	fmt.Fprintf(&b, "\n  %s   F4     Toggle PowerMode effects", dim.Render("f4"))
+	fmt.Fprintf(&b, "\n  %s Ctrl+X   Disable Xdebug if detected", dim.Render("ctrl+x"))
 	b.WriteString("\n\n" + dim.Render("  Press ? or Esc to close help"))
 	return b.String()
 }
@@ -307,20 +297,20 @@ func (m *Model) renderFilterPanel() string {
 	b.WriteString(bold.Render("  Filter by extension"))
 	b.WriteString("\n" + dim.Render("  ───────────────────────────────────"))
 	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf("\n  %s", dim.Render("Type an extension like .php, .twig, .yml (empty clears ext filter)")))
+	fmt.Fprintf(&b, "\n  %s", dim.Render("Type an extension like .php, .twig, .yml (empty clears ext filter)"))
 	b.WriteString("\n  " + dim.Render("Press Enter to apply, Esc to cancel"))
 	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf("\n  %s", m.filterInput.View()))
+	fmt.Fprintf(&b, "\n  %s", m.filterInput.View())
 	if m.hasActiveFilters() {
 		b.WriteString("\n\n  " + dim.Render("Active filters:"))
 		if m.siteFilter != "" {
-			b.WriteString(fmt.Sprintf("\n    site: %s", cyan.Render(m.siteFilter)))
+			fmt.Fprintf(&b, "\n    site: %s", cyan.Render(m.siteFilter))
 		}
 		if m.extFilter != "" {
-			b.WriteString(fmt.Sprintf("\n    ext:  %s", cyan.Render(m.extFilter)))
+			fmt.Fprintf(&b, "\n    ext:  %s", cyan.Render(m.extFilter))
 		}
 		if m.typeFilter != "" {
-			b.WriteString(fmt.Sprintf("\n    type: %s", cyan.Render(m.typeFilter)))
+			fmt.Fprintf(&b, "\n    type: %s", cyan.Render(m.typeFilter))
 		}
 	}
 	return b.String()
