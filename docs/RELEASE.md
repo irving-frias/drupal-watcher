@@ -17,8 +17,17 @@ The release version comes from `composer.json`:
 ```
 
 `bin/install.php` reads the same field (`extra.drupal-watcher-version`) from the
-project's `composer.json` to decide whether an installed binary is current and
-which tag to download when the GitHub API is unavailable.
+project's `composer.json` as the default release tag. Version selection uses this
+precedence:
+
+1. `DRUPAL_WATCHER_VERSION` environment variable (explicit pin or rollback)
+2. `extra.drupal-watcher-version` from the installed Composer package
+3. the latest GitHub release, only when the package metadata is unavailable
+4. `1.0.0` as a final fallback
+
+The download marker (`.binary-version`) records the selected version, so a
+project pinned to an older package version does not re-download a newer release
+on every launch.
 
 Before a release, update `extra.drupal-watcher-version` to the version being
 released and push `main`. The release job uses that value as the tag name,
@@ -73,6 +82,9 @@ current directory.
 
 `bin/install.php`:
 
+- selects the release tag from `DRUPAL_WATCHER_VERSION`, then the package's
+  `extra.drupal-watcher-version`, then the latest GitHub release (only when
+  package metadata is absent), then `1.0.0`;
 - resolves the host platform and architecture and refuses unsupported targets;
 - downloads the release archive and its `.sha256` file from GitHub Releases;
 - parses the checksum strictly (64 hex characters) and verifies the archive

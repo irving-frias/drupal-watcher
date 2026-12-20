@@ -44,7 +44,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 
 ## Project structure
 - `bin/drupal-watcher` — PHP launcher (`#!/usr/bin/env php`), calls `install.php` then execs Go binary
-- `bin/install.php` — Binary downloader (vendor/bin entry managed by Composer via the `bin` field in `composer.json`); verifies the release `.sha256` before downloading/installing, installs atomically (temp extraction on Windows), and validates supported platforms. `DRUPAL_WATCHER_SKIP_CHECKSUM=1` is only for legacy releases without checksums. Defines `DRUPAL_WATCHER_INSTALL_LIB_ONLY` to load functions without downloading.
+- `bin/install.php` — Binary downloader (vendor/bin entry managed by Composer via the `bin` field in `composer.json`); selects the release tag from `DRUPAL_WATCHER_VERSION`, the package's `extra.drupal-watcher-version`, or the latest GitHub release; verifies the release `.sha256` before downloading/installing, installs atomically (temp extraction on Windows), and validates supported platforms. `DRUPAL_WATCHER_SKIP_CHECKSUM=1` is only for legacy releases without checksums. Defines `DRUPAL_WATCHER_INSTALL_LIB_ONLY` to load functions without downloading.
 - `bin/install_test.php` — Standalone PHP assertions for `install.php` (no PHPUnit/network needed): platform mapping, checksum parsing/matching, skip flag, version marker, vendor bin discovery, cleanup.
 - `cmd/drupal-watcher/main.go` — Modular entry point with DI container + module system; supports `--json`/`--no-tui`/`--no-color`, `validate --json`, and headless streaming
 - `internal/app/` — DI setup (`Setup()`/`Shutdown()` via `samber/do/v2`), typed wrappers (`app.WorkDir`, `app.DrupalRoot`), `EventBus`

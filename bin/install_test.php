@@ -116,9 +116,18 @@ try {
 	check_same('reads expected version', '9.8.7', dw_read_expected_version($composerJson));
 
 	file_put_contents($composerJson, '{invalid');
-	check_same('invalid composer.json falls back', '1.0.0', dw_read_expected_version($composerJson));
+	check_same('invalid composer.json has no expected version', '', dw_read_expected_version($composerJson));
 
-	check_same('missing composer.json falls back', '1.0.0', dw_read_expected_version($tmp . '/missing.json'));
+	check_same('missing composer.json has no expected version', '', dw_read_expected_version($tmp . '/missing.json'));
+
+	file_put_contents($composerJson, json_encode(['extra' => ['drupal-watcher-version' => '']]));
+	check_same('empty composer version has no expected version', '', dw_read_expected_version($composerJson));
+
+	// Version precedence: env > package metadata > GitHub latest > fallback.
+	check_same('env version wins', '9.9.9', dw_select_version('9.9.9', '1.2.3', '1.2.4'));
+	check_same('package version beats latest', '1.2.3', dw_select_version('', '1.2.3', '1.2.4'));
+	check_same('latest used without package version', '1.2.4', dw_select_version('', '', '1.2.4'));
+	check_same('fallback version when nothing is known', '1.0.0', dw_select_version('', '', ''));
 
 	$installDir = $tmp . '/install';
 	mkdir($installDir, 0755, true);

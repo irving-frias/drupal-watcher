@@ -96,14 +96,52 @@ function dw_find_vendor_bin(string $installDir): ?string
 	return $vendorBin === false ? null : $vendorBin;
 }
 
+/**
+ * Read the package version from composer.json. Returns an empty string when
+ * the file is missing, invalid, or does not declare a version.
+ */
 function dw_read_expected_version(string $packageJson): string
 {
 	$raw = @file_get_contents($packageJson);
 	$composerMeta = is_string($raw) ? json_decode($raw, true) : null;
 	if (is_array($composerMeta) && isset($composerMeta['extra']['drupal-watcher-version'])) {
-		return (string) $composerMeta['extra']['drupal-watcher-version'];
+		return trim((string) $composerMeta['extra']['drupal-watcher-version']);
+	}
+	return '';
+}
+
+/**
+ * Select the release tag to install. Explicit environment override wins over
+ * the package version so installs stay pinned to the Composer package; the
+ * GitHub "latest" value is only used when neither is available.
+ */
+function dw_select_version(string $envVersion, string $expectedVersion, string $latestVersion): string
+{
+	foreach ([$envVersion, $expectedVersion, $latestVersion] as $candidate) {
+		if ($candidate !== '') {
+			return $candidate;
+		}
 	}
 	return '1.0.0';
+}
+
+/**
+ * Resolve the latest published release tag, or an empty string when the GitHub
+ * API is unavailable or returns an unexpected response.
+ */
+function dw_latest_release_version(string $repo): string
+{
+	$apiUrl = "https://api.github.com/repos/{$repo}/releases/latest";
+	$apiCtx = stream_context_create(['http' => ['header' => "User-Agent: Composer\r\n", 'timeout' => 5]]);
+	$apiData = @file_get_contents($apiUrl, false, $apiCtx);
+	if (!is_string($apiData) || $apiData === '') {
+		return '';
+	}
+	$release = json_decode($apiData, true);
+	if (is_array($release) && isset($release['tag_name']) && is_string($release['tag_name'])) {
+		return trim($release['tag_name']);
+	}
+	return '';
 }
 
 function dw_needs_download(string $installDir, string $binaryPath, string $expectedVersion): bool
@@ -165,27 +203,17 @@ function dw_main(string $installDir): void
 		return;
 	}
 
-	$expectedVersion = dw_read_expected_version($packageJson);
-	if (!dw_needs_download($installDir, $binaryPath, $expectedVersion)) {
-		return;
-	}
-
 	$repo = 'irving-frias/drupal-watcher';
 
-	$version = getenv('DRUPAL_WATCHER_VERSION');
-	if (!$version) {
-		$apiUrl = "https://api.github.com/repos/{$repo}/releases/latest";
-		$apiCtx = stream_context_create(['http' => ['header' => "User-Agent: Composer\r\n", 'timeout' => 5]]);
-		$apiData = @file_get_contents($apiUrl, false, $apiCtx);
-		if ($apiData) {
-			$release = json_decode($apiData, true);
-			if (isset($release['tag_name'])) {
-				$version = $release['tag_name'];
-			}
-		}
+	$envVersion = trim((string) getenv('DRUPAL_WATCHER_VERSION'));
+	$expectedVersion = dw_read_expected_version($packageJson);
+	$latestVersion = '';
+	if ($envVersion === '' && $expectedVersion === '') {
+		$latestVersion = dw_latest_release_version($repo);
 	}
-	if (!$version) {
-		$version = $expectedVersion;
+	$version = dw_select_version($envVersion, $expectedVersion, $latestVersion);
+	if (!dw_needs_download($installDir, $binaryPath, $version)) {
+		return;
 	}
 
 	$platform = dw_resolve_platform(PHP_OS, php_uname('m'));
