@@ -43,7 +43,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `scripts/project_map.sh` — Regenerates `project_map.md` from source
 
 ## Project structure
-- `bin/drupal-watcher` — PHP launcher (`#!/usr/bin/env php`), calls `install.php` then execs Go binary
+- `bin/drupal-watcher` — PHP launcher (`#!/usr/bin/env php`); runs `install.php` on every launch (quick marker check, no network when current) then execs Go binary
 - `bin/install.php` — Binary downloader (vendor/bin entry managed by Composer via the `bin` field in `composer.json`); selects the release tag from `DRUPAL_WATCHER_VERSION`, the package's `extra.drupal-watcher-version`, or the latest GitHub release; verifies the release `.sha256` before downloading/installing, installs atomically (temp extraction on Windows), and validates supported platforms. `DRUPAL_WATCHER_SKIP_CHECKSUM=1` is only for legacy releases without checksums. Defines `DRUPAL_WATCHER_INSTALL_LIB_ONLY` to load functions without downloading.
 - `bin/install_test.php` — Standalone PHP assertions for `install.php` (no PHPUnit/network needed): platform mapping, checksum parsing/matching, skip flag, version marker, vendor bin discovery, cleanup.
 - `cmd/drupal-watcher/main.go` — Modular entry point with DI container + module system; supports `--json`/`--no-tui`/`--no-color`, `validate --json`, and headless streaming
@@ -53,7 +53,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `internal/app/modules/orchestrator/register.go` — Provides `*orchestrator.Engine` and builds lint checkers even when `skipLint` starts disabled
 - `internal/app/modules/ui/headless.go` — `RunHeadlessOn` streams engine events as plain text or NDJSON
 - `internal/app/modules/ui/register.go` — Provides the Bubble Tea TUI and bridges EventBus topics to the UI
-- `internal/config/config.go` — `Manager` struct with per-root cache, config load/save (YAML camelCase via yaml.v3), atomic writes (`writeFileAtomic`), `RawConfigSettings`, `SaveConfig`, `SaveLogoPreference`, Drupal root detection, PID management, `LintCommands`, `LintTimeoutMs`, `PostClearCommands`
+- `internal/config/config.go`, `internal/config/pid_*.go` — `Manager` struct with per-root cache, config load/save (YAML camelCase via yaml.v3), atomic writes (`writeFileAtomic`), `RawConfigSettings`, `SaveConfig`, `SaveLogoPreference`, Drupal root detection, atomic single-instance PID management (`WritePid` returns `ErrAlreadyRunning`), `LintCommands`, `LintTimeoutMs`, `PostClearCommands`
 - `internal/drupal/profile.go` — Drupal/Drush/PHP/runner detection (Drupal 7–12)
 - `internal/drush/` — Drush resolution/execution (`drush.go`), `DrushConfig` interface, post-clear commands and multi-site aliases (`sites.go`)
 - `internal/health/`, `internal/metrics/`, `internal/training/` — Liveness heartbeat, runtime statistics, and context-aware training suggestions
@@ -64,7 +64,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `docs/PERFORMANCE.md` — Benchmark commands, before/after results, and lint lookup index design notes
 - `docs/RELEASE.md` — Version source of truth, CI build/release stages, checksums, installer verification, and post-release checklist
 - `internal/app/version.go` — `PkgVersion()` returns the version injected at build time (`-ldflags -X ...internal/app.buildVersion=...`) or falls back to `composer.json`; release binaries report the tag outside a project root
-- `internal/xdebug/detect.go` — Xdebug detection and disable helper
+- `internal/xdebug/detect.go` — Runner-aware Xdebug detection/disable (DDEV, Lando, host PHP) returning real errors when automatic disable is unavailable
 - `pkg/core/` — Domain interfaces (`Watcher`, `CommandExecutor`, `EventFilter`, `LintChecker`) and models
 - `pkg/adapters/` — Adapter implementations (fsnotify, polling_watcher, hybrid_watcher, drush_executor, regex_filter, php_lint, phpcs_lint, yaml_lint, yaml_schema, command_lint, lint_cache, slog_logger)
 - `.github/workflows/build.yml` — CI tests with `-race` + coverage, `go vet`, `golangci-lint`, `govulncheck`, binary smoke test, PHP installer lint/tests; release builds, SHA-256 generation (`.sha256` per asset + `SHA256SUMS`), publishing and automatic patch bump

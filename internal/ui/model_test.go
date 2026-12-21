@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -325,5 +326,26 @@ func TestLintCommandUnavailable(t *testing.T) {
 	m.executeCommand("lint on")
 	if got := lastEventContent(m); !strings.Contains(got, "not available") {
 		t.Fatalf("unexpected message: %q", got)
+	}
+}
+
+func TestXdebugResultMessage(t *testing.T) {
+	m := newTestModel(false)
+	m.xdebugActive = true
+
+	m.Update(xdebugResultMsg{err: errors.New("phpenmod failed")})
+	if !m.xdebugActive {
+		t.Fatal("expected xdebugActive to remain true after failure")
+	}
+	if len(m.events) == 0 || !strings.Contains(m.events[len(m.events)-1].Content, "Failed to disable Xdebug: phpenmod failed") {
+		t.Fatalf("expected failure message, got %+v", m.events)
+	}
+
+	m.Update(xdebugResultMsg{})
+	if m.xdebugActive {
+		t.Fatal("expected xdebugActive false after successful disable")
+	}
+	if !strings.Contains(m.events[len(m.events)-1].Content, "Xdebug has been disabled") {
+		t.Fatalf("expected success message, got %+v", m.events[len(m.events)-1])
 	}
 }

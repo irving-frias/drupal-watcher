@@ -34,6 +34,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.fsCompleteIdx = 0
 		return m, nil
 
+	case xdebugResultMsg:
+		if msg.err != nil {
+			m.pushLocal(eventLine{
+				Timestamp: time.Now().Format("15:04:05"),
+				Content:   "Failed to disable Xdebug: " + msg.err.Error(),
+				Style:     errorStyle,
+			})
+			return m, nil
+		}
+		m.xdebugActive = false
+		m.pushLocal(eventLine{
+			Timestamp: time.Now().Format("15:04:05"),
+			Content:   "Xdebug has been disabled",
+			Style:     successStyle,
+		})
+		m.recalcLayout()
+		return m, nil
+
 	case tea.KeyMsg:
 		if m.filterPanelOpen {
 			switch msg.String() {
@@ -78,14 +96,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "ctrl+x":
 			if m.xdebugActive {
-				go func() { _ = xdebug.Disable() }()
-				m.xdebugActive = false
-				m.pushLocal(eventLine{
-					Timestamp: time.Now().Format("15:04:05"),
-					Content:   "Xdebug has been disabled",
-					Style:     successStyle,
-				})
-				m.recalcLayout()
+				root := m.root
+				return m, func() tea.Msg {
+					return xdebugResultMsg{err: xdebug.DisableAt(root)}
+				}
 			}
 			return m, nil
 

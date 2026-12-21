@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -310,5 +311,36 @@ func TestRunHeadlessFlagsCancel(t *testing.T) {
 				t.Errorf("expected empty stderr, got %q", stderr.String())
 			}
 		})
+	}
+}
+
+func TestRunRejectsSecondInstanceAndPreservesPid(t *testing.T) {
+	t.Cleanup(func() { pterm.SetDefaultOutput(os.Stdout) })
+	pterm.SetDefaultOutput(io.Discard)
+
+	root := newCLIFixture(t, []string{"web/modules/custom", "web/themes/custom"})
+	pidFile := config.GetPidFile(root)
+	if err := os.MkdirAll(filepath.Dir(pidFile), 0700); err != nil {
+		t.Fatal(err)
+	}
+	owner := fmt.Sprintf("%d", os.Getpid())
+	if err := os.WriteFile(pidFile, []byte(owner), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runWithContext(context.Background(), []string{root, "--no-tui"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("expected exit 1 for duplicate instance, got %d (stdout=%q stderr=%q)", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "already running") {
+		t.Fatalf("expected already-running error on stderr, got %q", stderr.String())
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("expected owner PID file to remain, got %v", err)
+	}
+	if string(data) != owner {
+		t.Fatalf("PID file changed from %q to %q", owner, string(data))
 	}
 }

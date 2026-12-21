@@ -150,7 +150,9 @@ While the TUI is running, type commands at the prompt:
 | `F4`      | Toggle PowerMode visual effects            |
 | `r`       | Context-aware training suggestion (empty input) |
 | `p`       | Pause/resume event log (empty input)       |
-| `Ctrl+X`  | Disable Xdebug if detected                 |
+| `Ctrl+X`  | Disable Xdebug for the project runtime     |
+
+Xdebug detection uses the project runtime (DDEV, Lando, or host PHP). `Ctrl+X` runs `ddev xdebug off` for DDEV projects or `phpenmod` for host PHP; if Xdebug cannot be disabled automatically (for example in Lando or when `phpenmod` is unavailable), the TUI shows the error instead of claiming success.
 
 The status line shows memory usage with a live sparkline, change/clear counters, error count, last clear duration, active filters, log pause state, and per-site clear breakdowns when multiple sites are active. On narrow terminals (under 60 columns) the logo side panel auto-hides so the event log stays readable.
 
@@ -507,7 +509,7 @@ Events in the TUI are tagged with the site name:
 
 ## PID management
 
-The watcher writes a PID file to `~/.cache/drupal-watcher/.drupal-watcher-<project-hash>.pid` (`0600` permissions) to prevent multiple instances. The filename includes a hash of the project root, so you can run the watcher in multiple projects without conflicts. If the process crashes, stale PID files are cleaned up automatically on the next `start`.
+The watcher writes a PID file to `~/.cache/drupal-watcher/.drupal-watcher-<project-hash>.pid` (`0600` permissions) to prevent multiple instances. The file is acquired atomically; starting a second watcher for the same project exits with code `1` and reports the running PID without touching its PID file. The filename includes a hash of the project root, so you can run the watcher in multiple projects without conflicts. If the process crashes, stale PID files are cleaned up automatically on the next `start`.
 
 ## Architecture
 

@@ -357,3 +357,116 @@ func TestValidateRawConfigValuesAcceptsValidAndOmitted(t *testing.T) {
 		}
 	})
 }
+
+func writeValidateFixture(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func validateSitesResult(t *testing.T, root, drupalRoot string, sites []string) Result {
+	t.Helper()
+	res := Result{Pass: true}
+	cfg := &config.Config{Sites: sites}
+	validateSites(&res, root, drupalRoot, cfg)
+	return res
+}
+
+func TestValidateSitesUsesDrupalRootAndAliases(t *testing.T) {
+	root := t.TempDir()
+	drupalRoot := filepath.Join(root, "web")
+	writeValidateFixture(t, filepath.Join(drupalRoot, "sites", "site1", "settings.php"), "<?php")
+	writeValidateFixture(t, filepath.Join(root, "drush", "sites.yml"), "site1:\n  uri: 'https://site1.local'\n")
+
+	res := validateSitesResult(t, root, drupalRoot, []string{"site1"})
+	if !res.Pass {
+		t.Fatalf("expected pass, got %+v", res.Entries)
+	}
+	if len(res.Entries) != 1 {
+		t.Fatalf("expected one site entry, got %+v", res.Entries)
+	}
+	entry := res.Entries[0]
+	if entry.Field != "sites/site1" || !entry.OK || !strings.Contains(entry.Message, "https://site1.local") {
+		t.Fatalf("unexpected entry: %+v", entry)
+	}
+}
+
+func TestValidateSitesAutoDetectsMultiSiteNames(t *testing.T) {
+	root := t.TempDir()
+	drupalRoot := filepath.Join(root, "web")
+	writeValidateFixture(t, filepath.Join(drupalRoot, "sites", "site1", "settings.php"), "<?php")
+	writeValidateFixture(t, filepath.Join(drupalRoot, "sites", "site2", "settings.php"), "<?php")
+	writeValidateFixture(t, filepath.Join(root, "drush", "sites.yml"),
+		"site1:\n  uri: 'https://site1.local'\nsite2:\n  uri: 'https://site2.local'\n")
+
+	res := validateSitesResult(t, root, drupalRoot, nil)
+	if !res.Pass {
+		t.Fatalf("expected pass, got %+v", res.Entries)
+	}
+	if len(res.Entries) != 2 {
+		t.Fatalf("expected entries for two sites, got %+v", res.Entries)
+	}
+	for i, name := range []string{"site1", "site2"} {
+		if res.Entries[i].Field != "sites/"+name || !res.Entries[i].OK {
+			t.Errorf("entry %d = %+v, want OK sites/%s", i, res.Entries[i], name)
+		}
+	}
+}
+
+func TestValidateSitesMissingAliasFails(t *testing.T) {
+	root := t.TempDir()
+	drupalRoot := filepath.Join(root, "web")
+	writeValidateFixture(t, filepath.Join(drupalRoot, "sites", "site1", "settings.php"), "<?php")
+	writeValidateFixture(t, filepath.Join(root, "drush", "sites.yml"), "site2:\n  uri: 'https://site2.local'\n")
+
+	res := validateSitesResult(t, root, drupalRoot, []string{"site1"})
+	if res.Pass {
+		t.Fatal("expected validation failure for missing alias")
+	}
+	if len(res.Entries) != 1 || res.Entries[0].OK || !strings.Contains(res.Entries[0].Message, "not found") {
+		t.Fatalf("unexpected entries: %+v", res.Entries)
+	}
+}
+
+func TestValidateSitesRequiresAliasesWhenMultiSite(t *testing.T) {
+	root := t.TempDir()
+	drupalRoot := filepath.Join(root, "web")
+	writeValidateFixture(t, filepath.Join(drupalRoot, "sites", "site1", "settings.php"), "<?php")
+
+	res := validateSitesResult(t, root, drupalRoot, nil)
+	if res.Pass {
+		t.Fatal("expected validation failure without aliases")
+	}
+	if len(res.Entries) == 0 || res.Entries[0].Field != "sites" || !strings.Contains(res.Entries[0].Message, "Site aliases not available") {
+		t.Fatalf("expected sites alias failure, got %+v", res.Entries)
+	}
+}
+
+func TestValidateSitesChecksSettingsUnderDrupalRoot(t *testing.T) {
+	root := t.TempDir()
+	drupalRoot := filepath.Join(root, "web")
+	// Old bug: settings.php located under project root instead of docroot.
+	writeValidateFixture(t, filepath.Join(root, "sites", "site1", "settings.php"), "<?php")
+	writeValidateFixture(t, filepath.Join(root, "drush", "sites.yml"), "site1:\n  uri: 'https://site1.local'\n")
+
+	res := validateSitesResult(t, root, drupalRoot, []string{"site1"})
+	if res.Pass {
+		t.Fatal("expected failure when settings.php is not under drupalRoot")
+	}
+	want := filepath.Join(drupalRoot, "sites", "site1", "settings.php")
+	if len(res.Entries) != 1 || !strings.Contains(res.Entries[0].Message, "settings.php not found") || !strings.Contains(res.Entries[0].Message, want) {
+		t.Fatalf("unexpected entries: %+v", res.Entries)
+	}
+}
+
+func TestValidateSitesSingleSiteNoop(t *testing.T) {
+	root := t.TempDir()
+	res := validateSitesResult(t, root, filepath.Join(root, "web"), nil)
+	if !res.Pass || len(res.Entries) != 0 {
+		t.Fatalf("expected no entries for single-site, got %+v", res)
+	}
+}

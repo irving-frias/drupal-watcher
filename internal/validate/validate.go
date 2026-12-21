@@ -136,11 +136,9 @@ func Validate(root string) Result {
 		}
 	}
 
-	// Validate sites
-	for _, name := range cfg.Sites {
-		entries := validateSite(root, name)
-		res.Entries = append(res.Entries, entries...)
-	}
+	// Validate sites using the same Drupal root and Drush alias resolution as
+	// the runtime multi-site resolver.
+	validateSites(&res, root, dr, &cfg)
 
 	// Validate CommandsPerPattern
 	for _, pattern := range sortedMapKeys(cfg.CommandsPerPattern) {
@@ -301,20 +299,69 @@ func findPHPCS(root string) string {
 	return ""
 }
 
-func validateSite(root, name string) []Entry {
-	var entries []Entry
-	sitePath := filepath.Join(root, "sites", name)
-	if info, err := os.Stat(sitePath); err == nil && info.IsDir() {
-		settings := filepath.Join(sitePath, "settings.php")
-		if _, err := os.Stat(settings); err == nil {
-			entries = append(entries, Entry{Field: fmt.Sprintf("sites/%s", name), Message: "settings.php found", OK: true})
-		} else {
-			entries = append(entries, Entry{Field: fmt.Sprintf("sites/%s", name), Message: "settings.php not found"})
-		}
-	} else {
-		entries = append(entries, Entry{Field: fmt.Sprintf("sites/%s", name), Message: "Directory not found"})
+func validateSites(res *Result, projectRoot, drupalRoot string, cfg *config.Config) {
+	multiSite := drush.HasMultiSite(drupalRoot)
+	if !multiSite && len(cfg.Sites) == 0 {
+		return
 	}
-	return entries
+
+	aliases, aliasErr := drush.LoadSitesYml(drupalRoot, projectRoot)
+	if aliasErr == nil && len(aliases) == 0 {
+		aliasErr = errors.New("no usable Drush site aliases found")
+	}
+	if aliasErr != nil {
+		res.Entries = append(res.Entries, Entry{
+			Field:   "sites",
+			Message: fmt.Sprintf("Site aliases not available: %v", aliasErr),
+		})
+		res.Pass = false
+	}
+
+	names := cfg.Sites
+	if len(names) == 0 && multiSite {
+		names = drush.MultiSiteNames(drupalRoot)
+	}
+	for _, name := range names {
+		field := fmt.Sprintf("sites/%s", name)
+		settings := filepath.Join(drupalRoot, "sites", name, "settings.php")
+		hasSettings := false
+		if info, err := os.Stat(settings); err == nil && !info.IsDir() {
+			hasSettings = true
+		}
+
+		if aliasErr == nil {
+			site, ok := aliases[name]
+			if !ok {
+				res.Entries = append(res.Entries, Entry{
+					Field:   field,
+					Message: fmt.Sprintf("Site alias %q not found in Drush sites configuration", name),
+				})
+				res.Pass = false
+				continue
+			}
+			if !hasSettings {
+				res.Entries = append(res.Entries, Entry{
+					Field:   field,
+					Message: fmt.Sprintf("settings.php not found at %s", settings),
+				})
+				res.Pass = false
+				continue
+			}
+			msg := "settings.php found"
+			if site.URI != "" {
+				msg += fmt.Sprintf(" (alias %s -> %s)", name, site.URI)
+			}
+			res.Entries = append(res.Entries, Entry{Field: field, Message: msg, OK: true})
+			continue
+		}
+
+		if hasSettings {
+			res.Entries = append(res.Entries, Entry{Field: field, Message: "settings.php found"})
+		} else {
+			res.Entries = append(res.Entries, Entry{Field: field, Message: fmt.Sprintf("settings.php not found at %s", settings)})
+		}
+		res.Pass = false
+	}
 }
 
 var validWatchModes = map[string]bool{

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -102,21 +103,29 @@ func LoadSitesYml(drupalRoot, projectRoot string) (map[string]Site, error) {
 	return nil, fmt.Errorf("no site aliases found in %s, %s, or drush/sites/*.site.yml under those directories", filepath.Join(projectRoot, "drush", "sites.yml"), filepath.Join(drupalRoot, "drush", "sites.yml"))
 }
 
-func HasMultiSite(drupalRoot string) bool {
+// MultiSiteNames returns the sorted names of non-default site directories
+// under drupalRoot/sites that contain a settings.php file.
+func MultiSiteNames(drupalRoot string) []string {
 	sitesDir := filepath.Join(drupalRoot, "sites")
 	entries, err := os.ReadDir(sitesDir)
 	if err != nil {
-		return false
+		return nil
 	}
+	var names []string
 	for _, e := range entries {
 		if !e.IsDir() || e.Name() == "default" {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(sitesDir, e.Name(), "settings.php")); err == nil {
-			return true
+			names = append(names, e.Name())
 		}
 	}
-	return false
+	sort.Strings(names)
+	return names
+}
+
+func HasMultiSite(drupalRoot string) bool {
+	return len(MultiSiteNames(drupalRoot)) > 0
 }
 
 func FilterSites(all map[string]Site, include, exclude []string) map[string]Site {

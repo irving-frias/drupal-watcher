@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -111,19 +112,27 @@ func runWithContext(ctx context.Context, args []string, stdout, stderr io.Writer
 		return 1
 	}
 
+	pidAcquired := false
 	defer func() {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer shutdownCancel()
 		if err := app.Shutdown(i, shutdownCtx); err != nil {
 			_, _ = fmt.Fprintf(stderr, "Shutdown: %v\n", err)
 		}
-		_ = config.RemovePid(root)
+		if pidAcquired {
+			_ = config.RemovePid(root)
+		}
 	}()
 
 	if err := config.WritePid(root); err != nil {
+		if errors.Is(err, config.ErrAlreadyRunning) {
+			_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
+			return 1
+		}
 		_, _ = fmt.Fprintf(stderr, "PID: %v\n", err)
 		return 0
 	}
+	pidAcquired = true
 
 	go health.Run(ctx)
 

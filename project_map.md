@@ -25,6 +25,8 @@ cmd/drupal-watcher/main.go
 ./internal/app/types.go
 ./internal/app/version.go
 ./internal/config/config.go
+./internal/config/pid_unix.go
+./internal/config/pid_windows.go
 ./internal/drupal/profile.go
 ./internal/drush/drush.go
 ./internal/drush/sites.go
@@ -70,6 +72,7 @@ internal/drush: internal/drupal
 internal/training: internal/metrics
 internal/ui: internal/config, internal/drupal, internal/drush, internal/training, internal/utils, internal/xdebug, pkg/core
 internal/validate: internal/config, internal/drupal, internal/drush, pkg/adapters
+internal/xdebug: internal/drupal
 pkg/adapters: internal/drush, pkg/core
 ```
 
@@ -80,6 +83,7 @@ internal/drush/drush.go → type postClearConfig interface {
 internal/ui/model.go → type EngineInfo interface {
 internal/ui/model.go → type LintController interface {
 internal/utils/utils.go → type SectionItem interface{}
+internal/xdebug/detect.go → type commandRunner interface {
 pkg/adapters/drush_executor.go → type DrushConfig interface {
 pkg/core/interfaces.go → type CommandExecutor interface {
 pkg/core/interfaces.go → type EventFilter interface {
@@ -182,6 +186,7 @@ internal/drush/drush.go → func RunContext(ctx context.Context, drushBase strin
 internal/drush/sites.go → func FilterSites(all map[string]Site, include, exclude []string) map[string]Site {
 internal/drush/sites.go → func HasMultiSite(drupalRoot string) bool {
 internal/drush/sites.go → func LoadSitesYml(drupalRoot, projectRoot string) (map[string]Site, error) {
+internal/drush/sites.go → func MultiSiteNames(drupalRoot string) []string {
 internal/health/check.go → func Run(ctx context.Context) {
 internal/metrics/metrics.go → func Init() {
 internal/metrics/metrics.go → func RecordChange() {
@@ -214,7 +219,9 @@ internal/utils/utils.go → func Timestamp() string {
 internal/utils/utils.go → func Yellow(s string) string { return pterm.FgYellow.Sprint(s) }
 internal/validate/validate.go → func Validate(root string) Result {
 internal/xdebug/detect.go → func Detect() bool {
+internal/xdebug/detect.go → func DetectAt(root string) bool {
 internal/xdebug/detect.go → func Disable() error {
+internal/xdebug/detect.go → func DisableAt(root string) error {
 pkg/adapters/command_lint.go → func NewCommandLintChecker(command, root string) *CommandLintChecker {
 pkg/adapters/command_lint.go → func ResolveCommandBinary(name, root string) (string, bool) {
 pkg/adapters/command_lint.go → func SplitCommand(command string) ([]string, error) {

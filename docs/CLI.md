@@ -40,12 +40,13 @@ clean for NDJSON events or `validate` JSON. Errors are written to stderr.
 | Code | Meaning |
 |---:|---|
 | `0` | `help`/`version` completed, `validate` passed, or the watcher stopped normally |
-| `1` | `validate` reported at least one failed check, or app initialization failed (`Init: ...` on stderr) |
+| `1` | `validate` reported at least one failed check, another watcher instance is already running for the project, or app initialization failed (`Init: ...` on stderr) |
 
 Notes on edge cases preserved for compatibility:
 
 - Runtime watcher/UI errors are printed to stderr (`Error: ...`) but still exit `0`.
-- `Shutdown: ...` or `PID: ...` errors are printed to stderr; a PID write failure still exits `0`.
+- Starting a second watcher for the same project prints `Error: another drupal-watcher instance is already running (PID N)` to stderr, exits `1`, and leaves the running instance's PID file intact.
+- `Shutdown: ...` or `PID: ...` errors are printed to stderr; other PID write failures still exit `0`.
 - `SIGINT`/`SIGTERM` cancels the watcher cleanly and exits `0`.
 
 ## Headless event stream
@@ -96,7 +97,9 @@ One JSON object per line on stdout (`headlessEvent` in
 
 - config load and `configs/config.yaml` presence (JSON legacy fallback is allowed)
 - Drupal root directory, Drupal version/profile, PHP and drush availability
-- configured routes and multi-site entries
+- configured routes and multi-site entries: site aliases from `drush/sites.yml`
+  or `drush/sites/*.site.yml` are resolved like at runtime and `settings.php`
+  is checked under the configured Drupal root
 - `commandsPerPattern` known commands
 - `lintCommands` extension keys and command/binary resolution
 - `postClearCommands` shell syntax (when `sh` is available)

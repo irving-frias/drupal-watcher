@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/irving-frias/drupal-watcher/internal/app"
@@ -38,7 +39,9 @@ func RegisterConfig(root string) func(i do.Injector) error {
 		do.ProvideValue(i, app.DrupalRoot(dr))
 
 		normalizeRoutes(cfg, workDir)
-		resolveSites(cfg, dr, root)
+		if err := resolveSites(cfg, dr, workDir); err != nil {
+			return fmt.Errorf("resolve sites: %w", err)
+		}
 
 		do.ProvideValue(i, cfg)
 		return nil
@@ -102,24 +105,36 @@ func normalizeRoutes(cfg *config.Config, workDir string) {
 	}
 }
 
-func resolveSites(cfg *config.Config, drupalRoot string, workDir string) {
+func resolveSites(cfg *config.Config, drupalRoot string, workDir string) error {
 	if !drush.HasMultiSite(drupalRoot) {
-		return
+		return nil
 	}
 
 	sites, err := drush.LoadSitesYml(drupalRoot, workDir)
 	if err != nil {
-		return
+		return fmt.Errorf("multi-site detected but Drush site aliases are missing: %w", err)
+	}
+	if len(sites) == 0 {
+		return fmt.Errorf("multi-site detected but no usable Drush site aliases were found")
 	}
 
 	var filtered map[string]drush.Site
 	if len(cfg.Sites) > 0 {
 		filtered = drush.FilterSites(sites, cfg.Sites, nil)
+		var missing []string
+		for _, name := range cfg.Sites {
+			if _, ok := filtered[name]; !ok {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("unknown site alias(es): %s", strings.Join(missing, ", "))
+		}
 	} else {
 		filtered = sites
 	}
 	if len(filtered) == 0 {
-		return
+		return nil
 	}
 
 	var siteList []core.SiteInfo
@@ -142,6 +157,7 @@ func resolveSites(cfg *config.Config, drupalRoot string, workDir string) {
 			}
 		}
 	}
+	return nil
 }
 
 func resolveAbs(p string) string {

@@ -3,12 +3,12 @@ package config
 import (
 	"crypto/md5"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/irving-frias/drupal-watcher/internal/drupal"
@@ -825,17 +825,75 @@ func GetPidFile(root string) string {
 	return pidPath(root)
 }
 
+// ErrAlreadyRunning is returned by WritePid when another live watcher owns
+// the PID file for the same project root.
+var ErrAlreadyRunning = errors.New("another drupal-watcher instance is already running")
+
+// WritePid atomically acquires the per-project PID file. If an existing PID
+// belongs to a live process it returns an error wrapping ErrAlreadyRunning.
+// Stale PID files left by crashed processes are removed and replaced.
 func WritePid(root string) error {
-	if err := os.WriteFile(pidPath(root), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+	path := pidPath(root)
+	pid := []byte(strconv.Itoa(os.Getpid()))
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	return WriteStarttime(root)
+	for attempt := 0; attempt < 3; attempt++ {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err == nil {
+			_, writeErr := f.Write(pid)
+			closeErr := f.Close()
+			if writeErr != nil {
+				_ = os.Remove(path)
+				return writeErr
+			}
+			if closeErr != nil {
+				_ = os.Remove(path)
+				return closeErr
+			}
+			if err := WriteStarttime(root); err != nil {
+				_ = os.Remove(path)
+				return err
+			}
+			return nil
+		}
+		if !os.IsExist(err) {
+			return err
+		}
+		existing := strings.TrimSpace(readFileString(path))
+		existingPID, convErr := strconv.Atoi(existing)
+		if convErr == nil && existingPID > 0 && processAlive(existingPID) {
+			return fmt.Errorf("%w (PID %d)", ErrAlreadyRunning, existingPID)
+		}
+		// Stale or malformed PID file: remove it and retry acquisition.
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: could not acquire PID file %s", ErrAlreadyRunning, path)
 }
 
+func readFileString(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// RemovePid removes the PID file only when it belongs to the current process,
+// so a rejected second instance never deletes the running instance's PID.
 func RemovePid(root string) error {
-	err := os.Remove(pidPath(root))
+	path := pidPath(root)
+	if data, err := os.ReadFile(path); err == nil {
+		if pid, convErr := strconv.Atoi(strings.TrimSpace(string(data))); convErr == nil && pid != os.Getpid() {
+			return nil
+		}
+	}
+	err := os.Remove(path)
 	if err != nil && !os.IsNotExist(err) {
 		pterm.Warning.Printfln("Failed to remove PID file: %v", err)
+		return nil
 	}
 	_ = RemoveStarttime(root)
 	return nil
@@ -854,11 +912,7 @@ func CheckPid(root string) (interface{}, error) {
 	if err != nil {
 		return nil, nil
 	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return "stale", nil
-	}
-	if err := proc.Signal(os.Signal(syscall.Signal(0))); err != nil {
+	if !processAlive(pid) {
 		return "stale", nil
 	}
 	return pidStr, nil

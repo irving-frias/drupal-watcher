@@ -22,3 +22,7 @@ type twigDebugResultMsg struct {
 	result drush.DrushResult
 	err    error
 }
+
+type xdebugResultMsg struct {
+	err error
+}

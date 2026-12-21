@@ -53,6 +53,26 @@ function make_temp_dir(string $prefix): string
 	return $dir;
 }
 
+function run_process(array $command): array
+{
+	$descriptors = [
+		0 => ['pipe', 'r'],
+		1 => ['pipe', 'w'],
+		2 => ['pipe', 'w'],
+	];
+	$process = proc_open($command, $descriptors, $pipes);
+	if (!is_resource($process)) {
+		throw new RuntimeException('failed to start process');
+	}
+	fclose($pipes[0]);
+	$stdout = stream_get_contents($pipes[1]);
+	fclose($pipes[1]);
+	$stderr = stream_get_contents($pipes[2]);
+	fclose($pipes[2]);
+	$code = proc_close($process);
+	return [$code, $stdout . $stderr];
+}
+
 // Platform resolution
 $platform = dw_resolve_platform('Linux', 'x86_64');
 check_same('linux/amd64 platform', 'linux-amd64', $platform['platform']);
@@ -213,6 +233,47 @@ try {
 	check_true('missing package.json removes binary', !file_exists($binary));
 } finally {
 	remove_dir($tmp);
+}
+
+// Launcher re-runs installer checks on every launch.
+if (PHP_OS_FAMILY !== 'Windows') {
+	$previousVersion = getenv('DRUPAL_WATCHER_VERSION');
+	putenv('DRUPAL_WATCHER_VERSION');
+	$tmp = make_temp_dir('dw-launcher-test');
+	try {
+		$package = $tmp . '/package';
+		$bin = $package . '/bin';
+		mkdir($bin, 0755, true);
+		copy(__DIR__ . '/install.php', $bin . '/install.php');
+		copy(__DIR__ . '/drupal-watcher', $bin . '/drupal-watcher');
+		chmod($bin . '/drupal-watcher', 0755);
+		$binary = $bin . '/drupal-watcher-go';
+		$dummy = "#!/bin/sh\necho \"DUMMY $*\"\nexit 0\n";
+
+		// Without composer.json, install.php deletes the stale binary even when
+		// it already exists, proving the launcher invokes the installer.
+		file_put_contents($binary, $dummy);
+		chmod($binary, 0755);
+		[$code, $output] = run_process([PHP_BINARY, $bin . '/drupal-watcher', 'version']);
+		check_same('launcher exits 1 when installer removes binary', 1, $code);
+		check_true('launcher reports missing binary', strpos($output, 'binary not found') !== false, $output);
+		check_true('launcher installer removed stale binary', !file_exists($binary));
+
+		// With matching package metadata and marker, the launcher runs the
+		// existing binary without downloading anything.
+		file_put_contents($package . '/composer.json', json_encode(['extra' => ['drupal-watcher-version' => '9.8.7']]));
+		file_put_contents($binary, $dummy);
+		chmod($binary, 0755);
+		file_put_contents($bin . '/.binary-version', '9.8.7');
+		[$code, $output] = run_process([PHP_BINARY, $bin . '/drupal-watcher', 'version']);
+		check_same('launcher runs current binary with exit 0', 0, $code);
+		check_true('launcher forwards arguments to binary', strpos($output, 'DUMMY version') !== false, $output);
+	} finally {
+		if ($previousVersion !== false) {
+			putenv('DRUPAL_WATCHER_VERSION=' . $previousVersion);
+		}
+		remove_dir($tmp);
+	}
 }
 
 if ($failures !== []) {

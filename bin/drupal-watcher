@@ -3,9 +3,11 @@
 $binDir = __DIR__;
 $binaryPath = $binDir . '/drupal-watcher-go';
 
-if (!file_exists($binaryPath) || !is_executable($binaryPath)) {
-    require $binDir . '/install.php';
-}
+// Re-run the installer check on every launch. When the binary and version
+// marker are current it returns immediately without touching the network, but
+// this keeps DRUPAL_WATCHER_VERSION overrides and package version changes
+// effective even when a binary is already present.
+require $binDir . '/install.php';
 
 if (!file_exists($binaryPath) || !is_executable($binaryPath)) {
     fwrite(STDERR, "Error: Drupal Watcher binary not found at {$binaryPath}\n");

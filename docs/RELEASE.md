@@ -27,7 +27,10 @@ precedence:
 
 The download marker (`.binary-version`) records the selected version, so a
 project pinned to an older package version does not re-download a newer release
-on every launch.
+on every launch. The PHP launcher (`bin/drupal-watcher`) runs `install.php` on
+every launch: when the binary and marker are current the check returns
+immediately without network access, while `DRUPAL_WATCHER_VERSION` overrides
+and package version changes take effect even if a binary already exists.
 
 Before a release, update `extra.drupal-watcher-version` to the version being
 released and push `main`. The release job uses that value as the tag name,
