@@ -714,6 +714,105 @@ func TestLoadConfigJSONMigrationPersists(t *testing.T) {
 	}
 }
 
+func TestLoadConfigFreshMissingDoesNotCreateFiles(t *testing.T) {
+	root := t.TempDir()
+	m := config.NewManager()
+
+	if _, err := m.LoadConfigFresh(root); err == nil {
+		t.Fatal("expected error when no config file exists")
+	}
+	if _, err := os.Stat(filepath.Join(root, "configs", "config.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("expected LoadConfigFresh not to create configs/config.yaml, stat err = %v", err)
+	}
+}
+
+func TestLoadConfigFreshReadsDiskWithoutCache(t *testing.T) {
+	root := t.TempDir()
+	cfgDir := filepath.Join(root, "configs")
+	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(cfgDir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("debounce: 250\npatterns:\n  - .php\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := config.NewManager()
+	if _, err := m.LoadConfig(root); err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+
+	cfg, err := m.LoadConfigFresh(root)
+	if err != nil {
+		t.Fatalf("LoadConfigFresh: %v", err)
+	}
+	if cfg.Debounce != 250 {
+		t.Fatalf("fresh debounce = %d, want 250", cfg.Debounce)
+	}
+
+	if err := os.WriteFile(cfgPath, []byte("debounce: 350\npatterns:\n  - .php\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = m.LoadConfigFresh(root)
+	if err != nil {
+		t.Fatalf("LoadConfigFresh after edit: %v", err)
+	}
+	if cfg.Debounce != 350 {
+		t.Fatalf("fresh debounce after edit = %d, want 350", cfg.Debounce)
+	}
+}
+
+func TestLoadConfigFreshLegacyJSON(t *testing.T) {
+	root := t.TempDir()
+	legacy := `{"debounce": 425, "commandsPerPattern": {".html.twig": "cc twig"}}`
+	if err := os.WriteFile(filepath.Join(root, "watcher.config.json"), []byte(legacy), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := config.NewManager()
+	cfg, err := m.LoadConfigFresh(root)
+	if err != nil {
+		t.Fatalf("LoadConfigFresh legacy: %v", err)
+	}
+	if cfg.Debounce != 425 {
+		t.Errorf("legacy debounce = %d, want 425", cfg.Debounce)
+	}
+	if got := cfg.CommandsPerPattern[".html.twig"]; got != "cc render" {
+		t.Errorf("expected migration in memory, got %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, "configs", "config.yaml")); !os.IsNotExist(err) {
+		t.Errorf("expected no YAML config to be created, stat err = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "watcher.config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"cc twig"`) {
+		t.Errorf("expected LoadConfigFresh not to persist migrations, got %s", data)
+	}
+}
+
+func TestLoadConfigFreshInvalidConfig(t *testing.T) {
+	root := t.TempDir()
+	cfgDir := filepath.Join(root, "configs")
+	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("debounce: [\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := config.NewManager()
+	if _, err := m.LoadConfigFresh(root); err == nil {
+		t.Fatal("expected error for invalid YAML config")
+	}
+
+	root2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root2, "watcher.config.json"), []byte("{invalid"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.LoadConfigFresh(root2); err == nil {
+		t.Fatal("expected error for invalid legacy JSON config")
+	}
+}
+
 func TestRawConfigSettingsIncludesYAMLAndEnvWithoutDefaults(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "configs"), 0755); err != nil {

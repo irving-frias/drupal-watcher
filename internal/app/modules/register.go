@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -123,6 +124,16 @@ func normalizeRoutes(cfg *config.Config, workDir string) {
 	}
 }
 
+// NormalizeRoutes resolves relative config routes against workDir.
+func NormalizeRoutes(cfg *config.Config, workDir string) {
+	normalizeRoutes(cfg, workDir)
+}
+
+// ResolveSites resolves multi-site aliases and appends site-specific routes.
+func ResolveSites(cfg *config.Config, drupalRoot, workDir string) error {
+	return resolveSites(cfg, drupalRoot, workDir)
+}
+
 func resolveSites(cfg *config.Config, drupalRoot string, workDir string) error {
 	if !drush.HasMultiSite(drupalRoot) {
 		return nil
@@ -159,6 +170,7 @@ func resolveSites(cfg *config.Config, drupalRoot string, workDir string) error {
 	for _, s := range filtered {
 		siteList = append(siteList, core.SiteInfo{Name: s.Name, URI: s.URI})
 	}
+	sort.Slice(siteList, func(i, j int) bool { return siteList[i].Name < siteList[j].Name })
 	cfg.SetResolvedSites(siteList)
 
 	routeSet := make(map[string]bool, len(cfg.Routes))

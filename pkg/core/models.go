@@ -33,6 +33,7 @@ const (
 	EventChange EngineEventType = iota
 	EventCacheClear
 	EventError
+	EventConfigReload
 )
 
 type EngineEvent struct {
@@ -45,6 +46,7 @@ type EngineEvent struct {
 	Stderr    string
 	SiteName  string
 	DryRun    bool
+	Message   string
 	Error     error
 	Timestamp time.Time
 }

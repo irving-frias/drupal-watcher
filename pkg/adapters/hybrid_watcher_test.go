@@ -66,6 +66,60 @@ func TestDedupExpiresAndStopsIdempotently(t *testing.T) {
 	d.stop()
 }
 
+func TestHybridWatcherAddRemoveUpdatesBothWatchers(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	fsWatcher, err := NewFSNotifyWatcherWithOpts([]string{root}, nil, WatcherOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pollWatcher := NewPollingWatcherWithOpts([]string{root}, nil, time.Second, WatcherOptions{})
+	watcher := NewHybridWatcher(fsWatcher, pollWatcher, time.Second, WatcherOptions{})
+	defer func() { _ = watcher.Close() }()
+
+	if err := watcher.Add(extra); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if _, ok := fsWatcher.watched[extra]; !ok {
+		t.Fatalf("expected fsnotify watch for %s", extra)
+	}
+	if len(pollWatcher.routes) != 2 {
+		t.Fatalf("expected polling routes to include added path, got %v", pollWatcher.routes)
+	}
+
+	if err := watcher.Remove(extra); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, ok := fsWatcher.watched[extra]; ok {
+		t.Fatalf("expected fsnotify watch for %s to be removed", extra)
+	}
+	if len(pollWatcher.routes) != 1 {
+		t.Fatalf("expected polling routes to drop removed path, got %v", pollWatcher.routes)
+	}
+}
+
+func TestHybridWatcherAddJoinsErrorsAndUpdatesOtherWatcher(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	fsWatcher, err := NewFSNotifyWatcherWithOpts([]string{root}, nil, WatcherOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pollWatcher := NewPollingWatcherWithOpts([]string{root}, nil, time.Second, WatcherOptions{})
+	watcher := NewHybridWatcher(fsWatcher, pollWatcher, time.Second, WatcherOptions{})
+	defer func() { _ = watcher.Close() }()
+	if err := fsWatcher.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := watcher.Add(extra); err == nil {
+		t.Fatal("expected error from closed fsnotify watcher")
+	}
+	if len(pollWatcher.routes) != 2 {
+		t.Fatalf("expected polling watcher to still add route, got %v", pollWatcher.routes)
+	}
+}
+
 func TestHybridWatcherChannelsCloseOnCancellation(t *testing.T) {
 	root := t.TempDir()
 	fsWatcher, err := NewFSNotifyWatcherWithOpts([]string{root}, nil, WatcherOptions{})

@@ -97,4 +97,5 @@ const (
 	TopicFileChange = "file.change"
 	TopicCacheClear = "cache.clear"
 	TopicError      = "error"
+	TopicConfig     = "config.reload"
 )

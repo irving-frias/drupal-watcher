@@ -514,6 +514,34 @@ func (m *Manager) LoadConfig(root string) (Config, error) {
 	return cfg, nil
 }
 
+// LoadConfigFresh reads and validates the configuration from disk without
+// reading or mutating the manager cache and without creating default files or
+// persisting migrations. It supports configs/config.yaml (with environment
+// overrides) and the legacy watcher.config.json. It returns an error when no
+// config file exists or when the configuration is invalid.
+func (m *Manager) LoadConfigFresh(root string) (Config, error) {
+	r := getRoot(root)
+	if cfg, ok, err := m.loadViper(r); err != nil {
+		return Config{}, err
+	} else if ok {
+		return m.ValidateConfig(cfg, r), nil
+	}
+
+	cp := m.configPath(r)
+	data, err := os.ReadFile(cp)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Config{}, fmt.Errorf("config not found: %s", filepath.Join(r, "configs", "config.yaml"))
+		}
+		return Config{}, fmt.Errorf("read legacy config %s: %w", cp, err)
+	}
+	var parsed Config
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return Config{}, fmt.Errorf("decode legacy config %s: %w", cp, err)
+	}
+	return m.ValidateConfig(parsed, r), nil
+}
+
 func (m *Manager) ValidateConfig(cfg Config, root string) Config {
 	def := m.GetDefaultConfig(root)
 	if len(cfg.Routes) == 0 {

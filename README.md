@@ -230,6 +230,8 @@ The preference is persisted to `configs/config.yaml` and survives restarts. Over
 
 Config is read from `configs/config.yaml` (auto-created on first run). Falls back to `watcher.config.json` for legacy setups.
 
+While the watcher is running, edits to `configs/config.yaml` (or legacy `watcher.config.json`) are detected and live fields such as `routes`, `patterns`, `excludePatterns`, `debounce`, `commandsPerPattern`, `lintCommands`, `lintTimeoutMs`, `phpCsStandard`, `skipLint`, and drush/notification settings are applied without restarting. Changes to `watchMode`, `pollInterval`, and `eventBufferSize` require a restart and are reported as `(restart required: ...)`. Invalid edits leave the previous configuration active and surface a `config` reload error event.
+
 ```yaml
 routes:
   - docroot/modules/custom

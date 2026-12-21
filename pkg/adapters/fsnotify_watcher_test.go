@@ -87,6 +87,49 @@ func TestFSNotifyWatcher_NewDirectoryAndRemove(t *testing.T) {
 	waitForFileEvent(t, events, errs, path, core.Remove, 2*time.Second)
 }
 
+func TestFSNotifyWatcher_DynamicAddRemove(t *testing.T) {
+	if runtime.GOOS == "darwin" && os.Getenv("CI") != "" {
+		t.Skip("skipping on macOS CI due to FSEvents limitations")
+	}
+	root := t.TempDir()
+	extra := t.TempDir()
+	watcher, err := adapters.NewFSNotifyWatcherWithOpts([]string{root}, nil, adapters.WatcherOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = watcher.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, errs := watcher.Start(ctx)
+
+	if err := watcher.Add(extra); err != nil {
+		t.Fatalf("Add extra route: %v", err)
+	}
+	addedPath := filepath.Join(extra, "added.php")
+	if err := os.WriteFile(addedPath, []byte("<?php\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	waitForFileEvent(t, events, errs, addedPath, core.Create, 2*time.Second)
+
+	if err := watcher.Remove(extra); err != nil {
+		t.Fatalf("Remove extra route: %v", err)
+	}
+	if err := watcher.Remove(extra); err != nil {
+		t.Fatalf("Remove should be idempotent: %v", err)
+	}
+	removedPath := filepath.Join(extra, "after-remove.php")
+	if err := os.WriteFile(removedPath, []byte("<?php\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case evt := <-events:
+		if evt.Path == removedPath {
+			t.Fatalf("received event for removed route: %+v", evt)
+		}
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
 func TestWatcherOptions_Defaults(t *testing.T) {
 	opts := adapters.WatcherOptions{BufferSize: 100}
 	if opts.BufferSize != 100 {

@@ -113,6 +113,23 @@ func TestResolveSitesRejectsUnknownConfiguredSite(t *testing.T) {
 	}
 }
 
+func TestResolveSitesSortsSitesAndRoutes(t *testing.T) {
+	project, drupalRoot := newMultiSiteFixture(t)
+	cfg := &config.Config{}
+
+	if err := resolveSites(cfg, drupalRoot, project); err != nil {
+		t.Fatalf("resolveSites() = %v", err)
+	}
+	sites := cfg.GetResolvedSites()
+	if len(sites) != 2 || sites[0].Name != "site1" || sites[1].Name != "site2" {
+		t.Fatalf("expected sites sorted by name, got %+v", sites)
+	}
+	siteRoute := filepath.Join(drupalRoot, "sites", "site1", "modules")
+	if len(cfg.Routes) == 0 || cfg.Routes[0] != siteRoute {
+		t.Fatalf("expected deterministic site route order starting with %q, got %v", siteRoute, cfg.Routes)
+	}
+}
+
 func TestRegisterExecutorHonorsDryRun(t *testing.T) {
 	t.Run("dry run", func(t *testing.T) {
 		i := do.New()

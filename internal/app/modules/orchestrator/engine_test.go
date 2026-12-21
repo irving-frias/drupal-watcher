@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/irving-frias/drupal-watcher/internal/app/eventbus"
+	"github.com/irving-frias/drupal-watcher/internal/metrics"
+	"github.com/irving-frias/drupal-watcher/pkg/adapters"
 	"github.com/irving-frias/drupal-watcher/pkg/core"
 )
 
@@ -987,5 +990,382 @@ func TestPublishDrushResultPropagatesDryRun(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("expected cache clear event")
+	}
+}
+
+type recordingWatcher struct {
+	eventsCh  chan core.FileEvent
+	errsCh    chan error
+	mu        sync.Mutex
+	added     []string
+	removed   []string
+	addErr    error
+	removeErr error
+}
+
+func newRecordingWatcher() *recordingWatcher {
+	return &recordingWatcher{
+		eventsCh: make(chan core.FileEvent),
+		errsCh:   make(chan error),
+	}
+}
+
+func (w *recordingWatcher) Start(context.Context) (<-chan core.FileEvent, <-chan error) {
+	return w.eventsCh, w.errsCh
+}
+
+func (w *recordingWatcher) Add(path string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.addErr != nil {
+		return w.addErr
+	}
+	w.added = append(w.added, path)
+	return nil
+}
+
+func (w *recordingWatcher) Remove(path string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.removeErr != nil {
+		return w.removeErr
+	}
+	w.removed = append(w.removed, path)
+	return nil
+}
+
+func (w *recordingWatcher) Close() error { return nil }
+
+func (w *recordingWatcher) snapshot() (added, removed []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string(nil), w.added...), append([]string(nil), w.removed...)
+}
+
+func TestReloadConfigAppliesLiveFieldsAndPublishesEvent(t *testing.T) {
+	metrics.Init()
+	bus := eventbus.New()
+	var evMu sync.Mutex
+	var events []core.EngineEvent
+	bus.Subscribe(eventbus.TopicConfig, func(event any) {
+		if evt, ok := event.(core.EngineEvent); ok {
+			evMu.Lock()
+			events = append(events, evt)
+			evMu.Unlock()
+		}
+	})
+
+	initialPHP := &stubLintChecker{}
+	newPHP := &stubLintChecker{}
+	newTwig := &stubLintChecker{}
+	var oldCalls, newCalls atomic.Int32
+	var gotCmds atomic.Value
+	oldExec := executorFunc(func(context.Context, []string, string) core.ExecutionResult {
+		oldCalls.Add(1)
+		return core.ExecutionResult{ExitCode: 0}
+	})
+	newExec := executorFunc(func(_ context.Context, cmds []string, _ string) core.ExecutionResult {
+		newCalls.Add(1)
+		gotCmds.Store(strings.Join(cmds, " "))
+		return core.ExecutionResult{ExitCode: 0}
+	})
+	watcher := newRecordingWatcher()
+	e := NewEngine(EngineConfig{
+		Watcher:            watcher,
+		Executor:           oldExec,
+		Filters:            []core.EventFilter{adapters.NewPatternFilter([]string{".php"})},
+		LintCheckers:       map[string]core.LintChecker{".php": initialPHP},
+		LintTimeout:        30 * time.Second,
+		Routes:             []string{"/project/web/modules/custom"},
+		CommandsPerPattern: map[string]string{".php": "cc plugin"},
+		Debounce:           800,
+		EventBus:           bus,
+		Logger:             testLogger(),
+	})
+
+	if got, ok := e.lintCheckerForFile("a.php"); !ok || got != initialPHP {
+		t.Fatalf("expected initial php checker, got (%v, %v)", got, ok)
+	}
+	e.SetLintEnabled(false)
+
+	skip := true
+	err := e.ReloadConfig(ReloadedConfig{
+		Debounce:            250,
+		Patterns:            []string{".php", ".twig"},
+		ExcludePatterns:     []string{"ignored"},
+		CommandsPerPattern:  map[string]string{".php": "cr", ".twig": "cc render"},
+		LintCheckers:        map[string]core.LintChecker{".php": newPHP, ".twig": newTwig},
+		LintTimeout:         5 * time.Second,
+		SkipLint:            &skip,
+		Routes:              []string{"/project/web/modules/custom", "/project/web/themes/custom"},
+		ResolvedSites:       []core.SiteInfo{{Name: "site1", URI: "https://site1.local"}},
+		DrupalRoot:          "/project/web",
+		Executor:            newExec,
+		SiteExecutorFactory: func(core.SiteInfo) core.CommandExecutor { return newExec },
+		Changed:             []string{"debounce", "routes", "skipLint"},
+		RestartRequired:     []string{"watchMode"},
+	})
+	if err != nil {
+		t.Fatalf("ReloadConfig: %v", err)
+	}
+
+	if e.Debounce != 250 {
+		t.Errorf("debounce = %d, want 250", e.Debounce)
+	}
+	if !e.isWatchedFile("/project/web/themes/custom/foo.php") {
+		t.Error("expected new route to be watched")
+	}
+	if !e.shouldProcess(core.FileEvent{Path: "/project/web/themes/custom/foo.twig"}) {
+		t.Error("expected new pattern to allow .twig")
+	}
+	if e.shouldProcess(core.FileEvent{Path: "/project/web/themes/custom/ignored.php"}) {
+		t.Error("expected excludePatterns to reject ignored path")
+	}
+	if got, ok := e.lintCheckerForFile("a.php"); !ok || got != newPHP {
+		t.Fatalf("expected reloaded php checker, got (%v, %v)", got, ok)
+	}
+	if got, ok := e.lintCheckerForFile("a.twig"); !ok || got != newTwig {
+		t.Fatalf("expected reloaded twig checker, got (%v, %v)", got, ok)
+	}
+	if e.LintTimeout != 5*time.Second {
+		t.Errorf("lint timeout = %s, want 5s", e.LintTimeout)
+	}
+	if e.LintEnabled() {
+		t.Error("expected skipLint to disable lint after reload")
+	}
+	added, removed := watcher.snapshot()
+	if len(added) != 1 || added[0] != "/project/web/themes/custom" {
+		t.Errorf("watcher added = %v, want [themes route]", added)
+	}
+	if len(removed) != 0 {
+		t.Errorf("watcher removed = %v, want none", removed)
+	}
+	affected := e.affectedSites(map[string]struct{}{"/project/web/sites/site1/modules/custom/a.php": {}})
+	if len(affected) != 1 || affected[0].Name != "site1" {
+		t.Errorf("unexpected affected sites after reload: %+v", affected)
+	}
+
+	evMu.Lock()
+	if len(events) != 1 {
+		evMu.Unlock()
+		t.Fatalf("expected 1 config event, got %d", len(events))
+	}
+	evt := events[0]
+	evMu.Unlock()
+	if evt.Type != core.EventConfigReload {
+		t.Errorf("event type = %v, want EventConfigReload", evt.Type)
+	}
+	if !strings.Contains(evt.Message, "config reloaded: debounce, routes, skipLint") ||
+		!strings.Contains(evt.Message, "(restart required: watchMode)") {
+		t.Errorf("unexpected config message: %q", evt.Message)
+	}
+
+	// A manual lint toggle must survive a reload when skipLint did not change.
+	e.SetLintEnabled(true)
+	err = e.ReloadConfig(ReloadedConfig{
+		Debounce:            300,
+		Patterns:            []string{".php", ".twig"},
+		ExcludePatterns:     []string{"ignored"},
+		CommandsPerPattern:  map[string]string{".php": "cr", ".twig": "cc render"},
+		LintCheckers:        map[string]core.LintChecker{".php": newPHP, ".twig": newTwig},
+		LintTimeout:         5 * time.Second,
+		Routes:              []string{"/project/web/themes/custom"},
+		ResolvedSites:       []core.SiteInfo{{Name: "site1", URI: "https://site1.local"}},
+		DrupalRoot:          "/project/web",
+		Executor:            newExec,
+		SiteExecutorFactory: func(core.SiteInfo) core.CommandExecutor { return newExec },
+		Changed:             []string{"debounce", "routes"},
+	})
+	if err != nil {
+		t.Fatalf("second ReloadConfig: %v", err)
+	}
+	if !e.LintEnabled() {
+		t.Error("expected manual lint toggle to survive reload with unchanged skipLint")
+	}
+	added, removed = watcher.snapshot()
+	if len(added) != 1 {
+		t.Errorf("watcher added after second reload = %v, want unchanged", added)
+	}
+	if len(removed) != 1 || removed[0] != "/project/web/modules/custom" {
+		t.Errorf("watcher removed after second reload = %v, want [modules route]", removed)
+	}
+
+	e.changedFiles = map[string]struct{}{"/project/web/themes/custom/a.twig": {}}
+	e.lastFile = "/project/web/themes/custom/a.twig"
+	e.processBatch()
+	if oldCalls.Load() != 0 {
+		t.Errorf("expected old executor not to run, got %d calls", oldCalls.Load())
+	}
+	if newCalls.Load() != 1 {
+		t.Fatalf("expected new executor to run once, got %d calls", newCalls.Load())
+	}
+	if got, _ := gotCmds.Load().(string); got != "cc render" {
+		t.Errorf("new executor commands = %q, want %q", got, "cc render")
+	}
+}
+
+func TestReloadConfigWatcherErrorsAreJoined(t *testing.T) {
+	bus := eventbus.New()
+	var count atomic.Int32
+	bus.Subscribe(eventbus.TopicConfig, func(any) { count.Add(1) })
+	watcher := newRecordingWatcher()
+	watcher.addErr = errors.New("add failed")
+	watcher.removeErr = errors.New("remove failed")
+	e := NewEngine(EngineConfig{
+		Watcher:  watcher,
+		EventBus: bus,
+		Logger:   testLogger(),
+		Routes:   []string{"/old"},
+	})
+	err := e.ReloadConfig(ReloadedConfig{
+		Debounce: 100,
+		Routes:   []string{"/new"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "add failed") || !strings.Contains(err.Error(), "remove failed") {
+		t.Fatalf("expected joined watcher errors, got %v", err)
+	}
+	if count.Load() != 0 {
+		t.Errorf("expected no success event on watcher error, got %d", count.Load())
+	}
+}
+
+func TestEngineRunConfigReloadPollsAndAppliesPayload(t *testing.T) {
+	bus := eventbus.New()
+	got := make(chan core.EngineEvent, 4)
+	bus.Subscribe(eventbus.TopicConfig, func(event any) {
+		if evt, ok := event.(core.EngineEvent); ok {
+			got <- evt
+		}
+	})
+
+	watcher := newRecordingWatcher()
+	var reloadCalls atomic.Int32
+	reloader := func() (ReloadedConfig, error) {
+		if reloadCalls.Add(1) == 1 {
+			return ReloadedConfig{
+				Debounce:           123,
+				Patterns:           []string{".php"},
+				ExcludePatterns:    []string{},
+				CommandsPerPattern: map[string]string{".php": "cr"},
+				Routes:             []string{"/project/web/modules/custom"},
+				DrupalRoot:         "/project/web",
+				Changed:            []string{"debounce"},
+			}, nil
+		}
+		return ReloadedConfig{}, nil
+	}
+
+	e := NewEngine(EngineConfig{
+		Watcher:              watcher,
+		Executor:             executorFunc(func(context.Context, []string, string) core.ExecutionResult { return core.ExecutionResult{} }),
+		Logger:               testLogger(),
+		EventBus:             bus,
+		Debounce:             800,
+		Routes:               []string{"/project/web/modules/custom"},
+		ConfigReloader:       reloader,
+		ConfigReloadInterval: 10 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan error, 1)
+	go func() { runDone <- e.Run(ctx) }()
+
+	select {
+	case evt := <-got:
+		if evt.Type != core.EventConfigReload || evt.Message != "config reloaded: debounce" {
+			t.Fatalf("unexpected config event: %+v", evt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for config reload event")
+	}
+	e.cfgMu.RLock()
+	debounce := e.Debounce
+	e.cfgMu.RUnlock()
+	if debounce != 123 {
+		t.Errorf("debounce = %d, want 123", debounce)
+	}
+	waitCondition(t, time.Second, func() bool { return reloadCalls.Load() >= 2 })
+	select {
+	case extra := <-got:
+		t.Fatalf("unexpected extra config event: %+v", extra)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	cancel()
+	select {
+	case err := <-runDone:
+		if err != context.Canceled {
+			t.Errorf("Run returned %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("engine did not stop after cancel")
+	}
+}
+
+func TestEngineRunConfigReloaderErrorPublishesEventAndKeepsConfig(t *testing.T) {
+	bus := eventbus.New()
+	got := make(chan core.EngineEvent, 4)
+	bus.Subscribe(eventbus.TopicConfig, func(event any) {
+		if evt, ok := event.(core.EngineEvent); ok {
+			got <- evt
+		}
+	})
+
+	watcher := newRecordingWatcher()
+	reloader := func() (ReloadedConfig, error) {
+		return ReloadedConfig{}, errors.New("invalid YAML")
+	}
+	e := NewEngine(EngineConfig{
+		Watcher:              watcher,
+		Executor:             executorFunc(func(context.Context, []string, string) core.ExecutionResult { return core.ExecutionResult{} }),
+		Logger:               testLogger(),
+		EventBus:             bus,
+		Debounce:             800,
+		ConfigReloader:       reloader,
+		ConfigReloadInterval: 10 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan error, 1)
+	go func() { runDone <- e.Run(ctx) }()
+
+	select {
+	case evt := <-got:
+		if evt.Type != core.EventConfigReload {
+			t.Errorf("event type = %v, want EventConfigReload", evt.Type)
+		}
+		if evt.Error == nil || !strings.Contains(evt.Error.Error(), "invalid YAML") {
+			t.Errorf("expected reload error in event, got %v", evt.Error)
+		}
+		if evt.File != "configs/config.yaml" {
+			t.Errorf("event file = %q, want configs/config.yaml", evt.File)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for config error event")
+	}
+	e.cfgMu.RLock()
+	debounce := e.Debounce
+	e.cfgMu.RUnlock()
+	if debounce != 800 {
+		t.Errorf("debounce changed on failed reload: got %d, want 800", debounce)
+	}
+	cancel()
+	select {
+	case err := <-runDone:
+		if err != context.Canceled {
+			t.Errorf("Run returned %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("engine did not stop after cancel")
+	}
+}
+
+func TestDiffRouteSets(t *testing.T) {
+	added, removed := diffRouteSets([]string{"/a", "/b"}, []string{"/b", "/c"})
+	if len(added) != 1 || added[0] != "/c" {
+		t.Errorf("added = %v, want [/c]", added)
+	}
+	if len(removed) != 1 || removed[0] != "/a" {
+		t.Errorf("removed = %v, want [/a]", removed)
 	}
 }

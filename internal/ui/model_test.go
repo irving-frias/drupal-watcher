@@ -261,6 +261,46 @@ func TestCacheClearUpdatesCopySources(t *testing.T) {
 	}
 }
 
+func TestConfigReloadEventsUpdateModel(t *testing.T) {
+	m := newTestModel(false)
+	ts := time.Now()
+	_, _ = m.Update(engineEventMsg{Event: core.EngineEvent{
+		Type:      core.EventConfigReload,
+		Message:   "config reloaded: debounce",
+		Timestamp: ts,
+	}})
+	if len(m.events) != 1 {
+		t.Fatalf("expected 1 event, got %d", len(m.events))
+	}
+	last := m.events[0]
+	if last.Kind != kindSystem || last.Content != "config reloaded: debounce" {
+		t.Fatalf("unexpected config reload event: %+v", last)
+	}
+	if m.errorCount != 0 || m.lastError != "" {
+		t.Fatalf("expected no errors after successful reload, got count=%d last=%q", m.errorCount, m.lastError)
+	}
+
+	_, _ = m.Update(engineEventMsg{Event: core.EngineEvent{
+		Type:      core.EventConfigReload,
+		File:      "configs/config.yaml",
+		Error:     errTest,
+		Timestamp: ts,
+	}})
+	if len(m.events) != 2 {
+		t.Fatalf("expected 2 events, got %d", len(m.events))
+	}
+	last = m.events[1]
+	if last.Kind != kindError || !strings.Contains(last.Content, "Config reload failed") || !strings.Contains(last.Content, "syntax error") {
+		t.Fatalf("unexpected config reload error event: %+v", last)
+	}
+	if m.errorCount != 1 || !strings.Contains(m.lastError, "syntax error") {
+		t.Fatalf("expected error state updated, got count=%d last=%q", m.errorCount, m.lastError)
+	}
+	if got := m.copyText(); !strings.Contains(got, "syntax error") {
+		t.Fatalf("expected copyText to prefer config error, got %q", got)
+	}
+}
+
 var errTest = testError("syntax error")
 
 type testError string

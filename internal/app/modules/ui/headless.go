@@ -26,6 +26,7 @@ type headlessEvent struct {
 	DurationMs int64  `json:"durationMs,omitempty"`
 	Stderr     string `json:"stderr,omitempty"`
 	DryRun     bool   `json:"dryRun,omitempty"`
+	Message    string `json:"message,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
@@ -50,6 +51,7 @@ func subscribeEngineEvents(bus *eventbus.EventBus, forward func(any)) func() {
 		bus.SubscribeCancelable(eventbus.TopicFileChange, forward),
 		bus.SubscribeCancelable(eventbus.TopicCacheClear, forward),
 		bus.SubscribeCancelable(eventbus.TopicError, forward),
+		bus.SubscribeCancelable(eventbus.TopicConfig, forward),
 	}
 	return func() {
 		for _, unsub := range unsubs {
@@ -102,6 +104,8 @@ func eventTypeName(t core.EngineEventType) string {
 		return "clear"
 	case core.EventError:
 		return "error"
+	case core.EventConfigReload:
+		return "config"
 	default:
 		return "unknown"
 	}
@@ -136,6 +140,17 @@ func formatEventText(evt core.EngineEvent) string {
 			return fmt.Sprintf("[%s] error %s: %v", ts, evt.File, evt.Error)
 		}
 		return fmt.Sprintf("[%s] error %v", ts, evt.Error)
+	case core.EventConfigReload:
+		if evt.Error != nil {
+			if evt.File != "" {
+				return fmt.Sprintf("[%s] error %s: %v", ts, evt.File, evt.Error)
+			}
+			return fmt.Sprintf("[%s] error %v", ts, evt.Error)
+		}
+		if evt.Message != "" {
+			return fmt.Sprintf("[%s] %s", ts, evt.Message)
+		}
+		return ""
 	default:
 		return ""
 	}
@@ -153,6 +168,7 @@ func formatEventJSON(evt core.EngineEvent) string {
 		DurationMs: evt.Duration.Milliseconds(),
 		Stderr:     strings.TrimSpace(evt.Stderr),
 		DryRun:     evt.DryRun,
+		Message:    evt.Message,
 	}
 	if evt.Error != nil {
 		rec.Error = evt.Error.Error()

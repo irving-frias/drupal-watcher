@@ -28,6 +28,12 @@ jobs:
         run: go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
       - name: Coverage summary
         run: go tool cover -func=coverage.out | tail -1
+      - name: Check coverage threshold
+        run: |
+          total=$(go tool cover -func=coverage.out | tail -1 | awk '{print $NF}')
+          echo "Total coverage: ${total}"
+          pct=${total%\%}
+          awk -v pct="$pct" 'BEGIN { if (pct + 0 < 60) { printf "Coverage %.1f%% is below the 60%% threshold\n", pct; exit 1 } }'
       - name: Upload coverage
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -81,6 +87,20 @@ jobs:
           php -l bin/install.php
           php -l bin/install_test.php
           php bin/install_test.php
+
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: "1.26"
+      - uses: shivammathur/setup-php@2.41.0
+        with:
+          php-version: "8.1"
+          coverage: none
+      - name: Test (race)
+        run: go test -race -count=1 ./...
 
   build:
     needs: test
@@ -145,7 +165,7 @@ jobs:
           compression-level: 0
 
   release:
-    needs: [test, build]
+    needs: [test, test-macos, build]
     if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:

@@ -383,6 +383,29 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				Kind:      kindError,
 				File:      evt.File,
 			})
+		case core.EventConfigReload:
+			if evt.Error != nil {
+				content := fmt.Sprintf("Config reload failed: %v", evt.Error)
+				if evt.File != "" {
+					content = fmt.Sprintf("Config reload failed (%s): %v", evt.File, evt.Error)
+				}
+				m.errorCount++
+				m.lastError = content
+				m.pushEvent(eventLine{
+					Timestamp: ts,
+					Content:   content,
+					Style:     errorStyle,
+					Kind:      kindError,
+					File:      evt.File,
+				})
+			} else if evt.Message != "" {
+				m.pushEvent(eventLine{
+					Timestamp: ts,
+					Content:   evt.Message,
+					Style:     infoStyle,
+					Kind:      kindSystem,
+				})
+			}
 		}
 		m.powerMode.Punch(evt.Changes)
 		m.viewport.SetContent(m.renderEvents())

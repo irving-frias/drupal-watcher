@@ -14,6 +14,7 @@ import (
 
 	"github.com/irving-frias/drupal-watcher/internal/app/eventbus"
 	"github.com/irving-frias/drupal-watcher/internal/metrics"
+	"github.com/irving-frias/drupal-watcher/pkg/adapters"
 	"github.com/irving-frias/drupal-watcher/pkg/core"
 )
 
@@ -36,6 +37,10 @@ type Engine struct {
 	DrupalRoot          string
 	Routes              []string
 
+	// cfgMu guards the live configuration fields above that can be replaced
+	// by ReloadConfig while the engine is running.
+	cfgMu sync.RWMutex
+
 	pending      atomic.Bool
 	stopping     atomic.Bool
 	lintDisabled atomic.Bool
@@ -50,8 +55,10 @@ type Engine struct {
 	lazyTimer   *time.Timer
 	lazyFiles   map[string]struct{}
 
-	lintIndexOnce sync.Once
-	lintIndex     *lintCheckerIndex
+	lintIndex *lintCheckerIndex
+
+	configReloader       func() (ReloadedConfig, error)
+	configReloadInterval time.Duration
 
 	lastPubFile string
 	lastPubTime time.Time
@@ -77,28 +84,34 @@ func NewEngine(cfg EngineConfig) *Engine {
 	if lintTimeout <= 0 {
 		lintTimeout = 30 * time.Second
 	}
+	reloadInterval := cfg.ConfigReloadInterval
+	if reloadInterval <= 0 {
+		reloadInterval = 500 * time.Millisecond
+	}
 	e := &Engine{
-		Watcher:             cfg.Watcher,
-		Executor:            cfg.Executor,
-		SiteExecutorFactory: cfg.SiteExecutorFactory,
-		Filters:             cfg.Filters,
-		LintCheckers:        cfg.LintCheckers,
-		LintTimeout:         lintTimeout,
-		SkipLint:            cfg.SkipLint,
-		EventBus:            cfg.EventBus,
-		Logger:              cfg.Logger,
-		Debounce:            cfg.Debounce,
-		LazyRebuildMs:       lr,
-		Patterns:            cfg.Patterns,
-		ExcludePatterns:     cfg.ExcludePatterns,
-		CommandsPerPattern:  cfg.CommandsPerPattern,
-		ResolvedSites:       cfg.ResolvedSites,
-		DrupalRoot:          cfg.DrupalRoot,
-		Routes:              cfg.Routes,
-		changedFiles:        make(map[string]struct{}),
-		lazyFiles:           make(map[string]struct{}),
-		runCtx:              context.Background(),
-		startTime:           time.Now(),
+		Watcher:              cfg.Watcher,
+		Executor:             cfg.Executor,
+		SiteExecutorFactory:  cfg.SiteExecutorFactory,
+		Filters:              cfg.Filters,
+		LintCheckers:         cfg.LintCheckers,
+		LintTimeout:          lintTimeout,
+		SkipLint:             cfg.SkipLint,
+		EventBus:             cfg.EventBus,
+		Logger:               cfg.Logger,
+		Debounce:             cfg.Debounce,
+		LazyRebuildMs:        lr,
+		Patterns:             cfg.Patterns,
+		ExcludePatterns:      cfg.ExcludePatterns,
+		CommandsPerPattern:   cfg.CommandsPerPattern,
+		ResolvedSites:        cfg.ResolvedSites,
+		DrupalRoot:           cfg.DrupalRoot,
+		Routes:               cfg.Routes,
+		changedFiles:         make(map[string]struct{}),
+		lazyFiles:            make(map[string]struct{}),
+		runCtx:               context.Background(),
+		startTime:            time.Now(),
+		configReloader:       cfg.ConfigReloader,
+		configReloadInterval: reloadInterval,
 	}
 	e.lintDisabled.Store(cfg.SkipLint)
 	return e
@@ -115,15 +128,30 @@ func (e *Engine) Run(ctx context.Context) error {
 	defer e.stopTimers()
 	events, errs := e.Watcher.Start(ctx)
 
+	var configTicker *time.Ticker
+	var configTicks <-chan time.Time
+	if e.configReloader != nil {
+		configTicker = time.NewTicker(e.configReloadInterval)
+		defer configTicker.Stop()
+		configTicks = configTicker.C
+	}
+
+	e.cfgMu.RLock()
+	debounceMs := e.Debounce
+	filterCount := len(e.Filters)
+	e.cfgMu.RUnlock()
 	e.Logger.Info("orchestrator started",
-		"debounce_ms", e.Debounce,
-		"filters", len(e.Filters),
+		"debounce_ms", debounceMs,
+		"filters", filterCount,
 	)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+
+		case <-configTicks:
+			e.pollConfigReload()
 
 		case err, ok := <-errs:
 			if !ok {
@@ -179,7 +207,10 @@ func (e *Engine) Run(ctx context.Context) error {
 			if e.timer != nil {
 				e.timer.Stop()
 			}
-			e.timer = time.AfterFunc(time.Duration(e.Debounce)*time.Millisecond, func() {
+			e.cfgMu.RLock()
+			debounceMs := e.Debounce
+			e.cfgMu.RUnlock()
+			e.timer = time.AfterFunc(time.Duration(debounceMs)*time.Millisecond, func() {
 				if !e.pending.Load() {
 					return
 				}
@@ -192,7 +223,10 @@ func (e *Engine) Run(ctx context.Context) error {
 }
 
 func (e *Engine) shouldProcess(event core.FileEvent) bool {
-	for _, f := range e.Filters {
+	e.cfgMu.RLock()
+	filters := e.Filters
+	e.cfgMu.RUnlock()
+	for _, f := range filters {
 		if !f.ShouldProcess(event) {
 			return false
 		}
@@ -315,7 +349,14 @@ func (e *Engine) executeCacheClear(files map[string]struct{}, dispFile string) {
 func (e *Engine) executeCacheClearLocked(files map[string]struct{}, dispFile string) {
 	e.mu.Lock()
 	ctx := e.runCtx
-	cmds := e.resolveCommands(files)
+	e.cfgMu.RLock()
+	exec := e.Executor
+	siteFactory := e.SiteExecutorFactory
+	drupalRoot := e.DrupalRoot
+	commandsPerPattern := e.CommandsPerPattern
+	resolvedSites := e.ResolvedSites
+	e.cfgMu.RUnlock()
+	cmds := resolveCommandsWith(files, commandsPerPattern)
 	cmdStr := strings.Join(cmds, " + ")
 	e.mu.Unlock()
 	if ctx == nil {
@@ -330,24 +371,31 @@ func (e *Engine) executeCacheClearLocked(files map[string]struct{}, dispFile str
 	}
 
 	changes := int64(len(files))
-	affected := e.affectedSites(files)
+	affected := affectedSitesFor(files, resolvedSites)
 
 	if len(affected) == 0 {
-		result := e.Executor.Execute(ctx, cmds, e.DrupalRoot)
+		result := exec.Execute(ctx, cmds, drupalRoot)
 		e.stats.clears.Add(1)
 		metrics.RecordClear("")
 		e.runPostProcessors(ctx, core.FileEvent{Path: dispFile}, result)
 		e.publishDrushResult(result, cmdStr, int(changes), dispFile, "")
 	} else {
-		e.executeMultiSite(ctx, affected, cmds, cmdStr, int(changes), dispFile)
+		e.executeMultiSite(ctx, affected, cmds, cmdStr, int(changes), dispFile, exec, siteFactory, drupalRoot)
 	}
 }
 
 func (e *Engine) resolveCommands(files map[string]struct{}) []string {
+	e.cfgMu.RLock()
+	commandsPerPattern := e.CommandsPerPattern
+	e.cfgMu.RUnlock()
+	return resolveCommandsWith(files, commandsPerPattern)
+}
+
+func resolveCommandsWith(files map[string]struct{}, commandsPerPattern map[string]string) []string {
 	seen := make(map[string]struct{})
 	var cmds []string
 	for f := range files {
-		args := resolveCommand(f, e.CommandsPerPattern)
+		args := resolveCommand(f, commandsPerPattern)
 		cmdStr := strings.Join(args, " ")
 		if _, ok := seen[cmdStr]; !ok {
 			seen[cmdStr] = struct{}{}
@@ -357,7 +405,7 @@ func (e *Engine) resolveCommands(files map[string]struct{}) []string {
 	return cmds
 }
 
-func (e *Engine) executeMultiSite(ctx context.Context, sites []core.SiteInfo, cmds []string, cmdStr string, changes int, dispFile string) {
+func (e *Engine) executeMultiSite(ctx context.Context, sites []core.SiteInfo, cmds []string, cmdStr string, changes int, dispFile string, fallbackExec core.CommandExecutor, factory func(core.SiteInfo) core.CommandExecutor, drupalRoot string) {
 	concurrency := 3
 	type siteJob struct {
 		site core.SiteInfo
@@ -369,11 +417,11 @@ func (e *Engine) executeMultiSite(ctx context.Context, sites []core.SiteInfo, cm
 		go func() {
 			for j := range jobs {
 				s := j.site
-				exec := e.Executor
-				if e.SiteExecutorFactory != nil {
-					exec = e.SiteExecutorFactory(s)
+				exec := fallbackExec
+				if factory != nil {
+					exec = factory(s)
 				}
-				result := exec.Execute(ctx, cmds, e.DrupalRoot)
+				result := exec.Execute(ctx, cmds, drupalRoot)
 				e.stats.clears.Add(1)
 				metrics.RecordClear(s.Name)
 				e.runPostProcessors(ctx, core.FileEvent{Path: dispFile}, result)
@@ -394,7 +442,10 @@ func (e *Engine) executeMultiSite(ctx context.Context, sites []core.SiteInfo, cm
 }
 
 func (e *Engine) isWatchedFile(path string) bool {
-	for _, route := range e.Routes {
+	e.cfgMu.RLock()
+	routes := e.Routes
+	e.cfgMu.RUnlock()
+	for _, route := range routes {
 		if !strings.HasPrefix(path, route) {
 			continue
 		}
@@ -416,6 +467,10 @@ func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+
+	e.cfgMu.RLock()
+	lintTimeout := e.LintTimeout
+	e.cfgMu.RUnlock()
 
 	var (
 		mu   sync.Mutex
@@ -443,8 +498,8 @@ func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
 			defer func() { <-sem }()
 			lintCtx := ctx
 			var cancelTimeout context.CancelFunc
-			if e.LintTimeout > 0 {
-				lintCtx, cancelTimeout = context.WithTimeout(ctx, e.LintTimeout)
+			if lintTimeout > 0 {
+				lintCtx, cancelTimeout = context.WithTimeout(ctx, lintTimeout)
 				defer cancelTimeout()
 			}
 			result := core.LintWithContext(lintCtx, chk, path)
@@ -455,7 +510,7 @@ func (e *Engine) lintFiles(files map[string]struct{}) *core.LintResult {
 				if ctx.Err() == nil && errors.Is(lintCtx.Err(), context.DeadlineExceeded) {
 					result = &core.LintResult{
 						File:  result.File,
-						Error: fmt.Sprintf("lint timeout after %s: %s", e.LintTimeout, result.Error),
+						Error: fmt.Sprintf("lint timeout after %s: %s", lintTimeout, result.Error),
 					}
 				}
 				mu.Lock()
@@ -556,13 +611,26 @@ func (idx *lintCheckerIndex) checkerForFile(path string) (core.LintChecker, bool
 }
 
 func (e *Engine) lintCheckerForFile(path string) (core.LintChecker, bool) {
-	if len(e.LintCheckers) == 0 {
+	e.cfgMu.RLock()
+	checkers := e.LintCheckers
+	idx := e.lintIndex
+	e.cfgMu.RUnlock()
+	if len(checkers) == 0 {
 		return nil, false
 	}
-	e.lintIndexOnce.Do(func() {
-		e.lintIndex = newLintCheckerIndex(e.LintCheckers)
-	})
-	return e.lintIndex.checkerForFile(path)
+	if idx == nil {
+		e.cfgMu.Lock()
+		if len(e.LintCheckers) == 0 {
+			e.cfgMu.Unlock()
+			return nil, false
+		}
+		if e.lintIndex == nil {
+			e.lintIndex = newLintCheckerIndex(e.LintCheckers)
+		}
+		idx = e.lintIndex
+		e.cfgMu.Unlock()
+	}
+	return idx.checkerForFile(path)
 }
 
 // lintCheckerForFile returns the most specific configured linter for a file.
@@ -594,7 +662,13 @@ func lintCheckerForFile(path string, checkers map[string]core.LintChecker) (core
 }
 
 func (e *Engine) affectedSites(files map[string]struct{}) []core.SiteInfo {
+	e.cfgMu.RLock()
 	sites := e.ResolvedSites
+	e.cfgMu.RUnlock()
+	return affectedSitesFor(files, sites)
+}
+
+func affectedSitesFor(files map[string]struct{}, sites []core.SiteInfo) []core.SiteInfo {
 	if len(sites) == 0 {
 		return nil
 	}
@@ -731,8 +805,12 @@ func (e *Engine) stopTimers() {
 }
 
 func (e *Engine) String() string {
+	e.cfgMu.RLock()
+	debounce := e.Debounce
+	filterCount := len(e.Filters)
+	e.cfgMu.RUnlock()
 	return fmt.Sprintf("Engine{debounce=%dms, filters=%d}",
-		e.Debounce, len(e.Filters))
+		debounce, filterCount)
 }
 
 func DefaultDebounce() int {
@@ -741,7 +819,10 @@ func DefaultDebounce() int {
 
 // LintAvailable reports whether any lint checker is configured for this engine.
 func (e *Engine) LintAvailable() bool {
-	return len(e.LintCheckers) > 0
+	e.cfgMu.RLock()
+	n := len(e.LintCheckers)
+	e.cfgMu.RUnlock()
+	return n > 0
 }
 
 // LintEnabled reports whether linting currently runs before cache clears.
@@ -754,22 +835,175 @@ func (e *Engine) SetLintEnabled(enabled bool) {
 	e.lintDisabled.Store(!enabled)
 }
 
-type EngineConfig struct {
-	Watcher             core.Watcher
-	Executor            core.CommandExecutor
-	SiteExecutorFactory func(site core.SiteInfo) core.CommandExecutor
-	Filters             []core.EventFilter
-	LintCheckers        map[string]core.LintChecker
-	LintTimeout         time.Duration
-	SkipLint            bool
-	EventBus            *eventbus.EventBus
-	Logger              *slog.Logger
+// ReloadedConfig is the live configuration snapshot applied by ReloadConfig.
+// Changed and RestartRequired describe which config fields triggered the
+// reload; RestartRequired fields are reported but not applied.
+type ReloadedConfig struct {
 	Debounce            int
-	LazyRebuildMs       int
 	Patterns            []string
 	ExcludePatterns     []string
 	CommandsPerPattern  map[string]string
+	LintCheckers        map[string]core.LintChecker
+	LintTimeout         time.Duration
+	SkipLint            *bool
+	Routes              []string
 	ResolvedSites       []core.SiteInfo
 	DrupalRoot          string
-	Routes              []string
+	Executor            core.CommandExecutor
+	SiteExecutorFactory func(site core.SiteInfo) core.CommandExecutor
+	Changed             []string
+	RestartRequired     []string
+}
+
+// ReloadConfig replaces the engine's live configuration and updates the
+// underlying watcher routes. It publishes a config.reload event on success.
+func (e *Engine) ReloadConfig(cfg ReloadedConfig) error {
+	if e.stopping.Load() {
+		return nil
+	}
+
+	e.cfgMu.Lock()
+	oldRoutes := append([]string(nil), e.Routes...)
+	if cfg.Debounce > 0 {
+		e.Debounce = cfg.Debounce
+	}
+	e.Patterns = cfg.Patterns
+	e.ExcludePatterns = cfg.ExcludePatterns
+	e.Filters = []core.EventFilter{
+		adapters.NewPatternFilter(cfg.Patterns),
+		adapters.NewExcludeFilter(cfg.ExcludePatterns),
+		adapters.NewDotfileFilter(),
+	}
+	e.CommandsPerPattern = cfg.CommandsPerPattern
+	e.LintCheckers = cfg.LintCheckers
+	e.lintIndex = nil
+	if cfg.LintTimeout > 0 {
+		e.LintTimeout = cfg.LintTimeout
+	}
+	if cfg.SkipLint != nil {
+		e.SkipLint = *cfg.SkipLint
+		e.lintDisabled.Store(*cfg.SkipLint)
+	}
+	e.Routes = append([]string(nil), cfg.Routes...)
+	e.ResolvedSites = append([]core.SiteInfo(nil), cfg.ResolvedSites...)
+	e.DrupalRoot = cfg.DrupalRoot
+	if cfg.Executor != nil {
+		e.Executor = cfg.Executor
+	}
+	if cfg.SiteExecutorFactory != nil {
+		e.SiteExecutorFactory = cfg.SiteExecutorFactory
+	}
+	newRoutes := append([]string(nil), cfg.Routes...)
+	e.cfgMu.Unlock()
+
+	if e.Watcher != nil {
+		added, removed := diffRouteSets(oldRoutes, newRoutes)
+		var watcherErr error
+		for _, route := range removed {
+			if err := e.Watcher.Remove(route); err != nil {
+				watcherErr = errors.Join(watcherErr, err)
+			}
+		}
+		for _, route := range added {
+			if err := e.Watcher.Add(route); err != nil {
+				watcherErr = errors.Join(watcherErr, err)
+			}
+		}
+		if watcherErr != nil {
+			return watcherErr
+		}
+	}
+
+	if e.EventBus != nil {
+		e.EventBus.Publish(eventbus.TopicConfig, core.EngineEvent{
+			Type:      core.EventConfigReload,
+			Message:   configReloadMessage(cfg.Changed, cfg.RestartRequired),
+			Timestamp: time.Now(),
+		})
+	}
+	return nil
+}
+
+func diffRouteSets(oldRoutes, newRoutes []string) (added, removed []string) {
+	oldSet := make(map[string]struct{}, len(oldRoutes))
+	for _, r := range oldRoutes {
+		oldSet[r] = struct{}{}
+	}
+	newSet := make(map[string]struct{}, len(newRoutes))
+	for _, r := range newRoutes {
+		newSet[r] = struct{}{}
+		if _, ok := oldSet[r]; !ok {
+			added = append(added, r)
+		}
+	}
+	for _, r := range oldRoutes {
+		if _, ok := newSet[r]; !ok {
+			removed = append(removed, r)
+		}
+	}
+	return added, removed
+}
+
+func configReloadMessage(changed, restartRequired []string) string {
+	msg := "config reloaded"
+	if len(changed) > 0 {
+		msg += ": " + strings.Join(changed, ", ")
+	}
+	if len(restartRequired) > 0 {
+		msg += " (restart required: " + strings.Join(restartRequired, ", ") + ")"
+	}
+	return msg
+}
+
+func (e *Engine) pollConfigReload() {
+	if e.stopping.Load() || e.configReloader == nil {
+		return
+	}
+	rc, err := e.configReloader()
+	if err != nil {
+		e.publishConfigReloadError(err)
+		return
+	}
+	if len(rc.Changed) == 0 && len(rc.RestartRequired) == 0 {
+		return
+	}
+	if err := e.ReloadConfig(rc); err != nil {
+		e.publishConfigReloadError(err)
+	}
+}
+
+func (e *Engine) publishConfigReloadError(err error) {
+	if e.Logger != nil {
+		e.Logger.Error("config reload failed", "error", err)
+	}
+	if e.EventBus != nil {
+		e.EventBus.Publish(eventbus.TopicConfig, core.EngineEvent{
+			Type:      core.EventConfigReload,
+			File:      "configs/config.yaml",
+			Error:     err,
+			Timestamp: time.Now(),
+		})
+	}
+}
+
+type EngineConfig struct {
+	Watcher              core.Watcher
+	Executor             core.CommandExecutor
+	SiteExecutorFactory  func(site core.SiteInfo) core.CommandExecutor
+	Filters              []core.EventFilter
+	LintCheckers         map[string]core.LintChecker
+	LintTimeout          time.Duration
+	SkipLint             bool
+	EventBus             *eventbus.EventBus
+	Logger               *slog.Logger
+	Debounce             int
+	LazyRebuildMs        int
+	Patterns             []string
+	ExcludePatterns      []string
+	CommandsPerPattern   map[string]string
+	ResolvedSites        []core.SiteInfo
+	DrupalRoot           string
+	Routes               []string
+	ConfigReloader       func() (ReloadedConfig, error)
+	ConfigReloadInterval time.Duration
 }

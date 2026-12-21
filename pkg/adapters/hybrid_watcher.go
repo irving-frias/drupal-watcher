@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -137,17 +138,11 @@ func (w *HybridWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-cha
 }
 
 func (w *HybridWatcher) Add(path string) error {
-	if err := w.fsnotify.Add(path); err != nil {
-		return err
-	}
-	return w.poll.Add(path)
+	return errors.Join(w.fsnotify.Add(path), w.poll.Add(path))
 }
 
 func (w *HybridWatcher) Remove(path string) error {
-	if err := w.fsnotify.Remove(path); err != nil {
-		return err
-	}
-	return w.poll.Remove(path)
+	return errors.Join(w.fsnotify.Remove(path), w.poll.Remove(path))
 }
 
 func (w *HybridWatcher) Close() error {

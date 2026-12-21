@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -23,6 +25,8 @@ type FSNotifyWatcher struct {
 	routes   []string
 	skipDirs []string
 	bufSize  int
+	mu       sync.Mutex
+	watched  map[string]struct{}
 }
 
 func NewFSNotifyWatcherWithOpts(routes, skipDirs []string, opts WatcherOptions) (*FSNotifyWatcher, error) {
@@ -39,6 +43,7 @@ func NewFSNotifyWatcherWithOpts(routes, skipDirs []string, opts WatcherOptions) 
 		routes:   routes,
 		skipDirs: skipDirs,
 		bufSize:  bufSize,
+		watched:  make(map[string]struct{}),
 	}
 	return fw, nil
 }
@@ -50,7 +55,7 @@ func (f *FSNotifyWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-c
 	watchDirs := gatherDirs(f.routes, f.skipDirs)
 	var setupErr error
 	for _, dir := range watchDirs {
-		if err := f.watcher.Add(dir); err != nil {
+		if err := f.addDir(dir); err != nil {
 			setupErr = errors.Join(setupErr, err)
 		}
 	}
@@ -128,8 +133,26 @@ func (f *FSNotifyWatcher) Start(ctx context.Context) (<-chan core.FileEvent, <-c
 }
 
 func (f *FSNotifyWatcher) Add(path string) error {
-	_, err := f.addRecursive(path)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = filepath.Clean(path)
+	}
+	_, err = f.addRecursive(abs)
 	return err
+}
+
+func (f *FSNotifyWatcher) addDir(dir string) error {
+	dir = filepath.Clean(dir)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.watched[dir]; ok {
+		return nil
+	}
+	if err := f.watcher.Add(dir); err != nil {
+		return err
+	}
+	f.watched[dir] = struct{}{}
+	return nil
 }
 
 func (f *FSNotifyWatcher) addRecursive(path string) ([]core.FileEvent, error) {
@@ -145,13 +168,32 @@ func (f *FSNotifyWatcher) addRecursive(path string) ([]core.FileEvent, error) {
 		if isSkippedDir(d.Name(), f.skipDirs) {
 			return filepath.SkipDir
 		}
-		return f.watcher.Add(walkPath)
+		return f.addDir(walkPath)
 	})
 	return discovered, err
 }
 
 func (f *FSNotifyWatcher) Remove(path string) error {
-	return f.watcher.Remove(path)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = filepath.Clean(path)
+	}
+	abs = filepath.Clean(abs)
+	prefix := abs + string(filepath.Separator)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var removeErr error
+	for dir := range f.watched {
+		if dir != abs && !strings.HasPrefix(dir, prefix) {
+			continue
+		}
+		if err := f.watcher.Remove(dir); err != nil && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
+			removeErr = errors.Join(removeErr, err)
+		}
+		delete(f.watched, dir)
+	}
+	return removeErr
 }
 
 func (f *FSNotifyWatcher) Close() error {

@@ -64,7 +64,7 @@ cmd/drupal-watcher/main.go
 
 ## Package Dependencies
 ```
-internal/app/modules/orchestrator: internal/app, internal/app/eventbus, internal/config, internal/metrics, pkg/adapters, pkg/core
+internal/app/modules/orchestrator: internal/app, internal/app/eventbus, internal/app/modules, internal/config, internal/metrics, pkg/adapters, pkg/core
 internal/app/modules/ui: internal/app, internal/app/eventbus, internal/app/modules/orchestrator, internal/config, internal/ui, pkg/core
 internal/app/modules: internal/app, internal/config, internal/drush, pkg/adapters, pkg/core
 internal/app: internal/app/eventbus
@@ -99,6 +99,7 @@ internal/app/app.go → type RegisterFn func(i do.Injector) error
 internal/app/eventbus/bus.go → type EventBus struct {
 internal/app/modules/orchestrator/engine.go → type Engine struct {
 internal/app/modules/orchestrator/engine.go → type EngineConfig struct {
+internal/app/modules/orchestrator/engine.go → type ReloadedConfig struct {
 internal/app/types.go → type DrupalRoot string
 internal/app/types.go → type DryRun bool
 internal/app/types.go → type WorkDir string
@@ -153,8 +154,10 @@ internal/app/modules/orchestrator/engine.go → func DefaultDebounce() int {
 internal/app/modules/orchestrator/engine.go → func NewEngine(cfg EngineConfig) *Engine {
 internal/app/modules/orchestrator/register.go → func Register(i do.Injector) error {
 internal/app/modules/orchestrator/register.go → func Run(i do.Injector, ctx context.Context) error {
+internal/app/modules/register.go → func NormalizeRoutes(cfg *config.Config, workDir string) {
 internal/app/modules/register.go → func RegisterExecutor(i do.Injector) error {
 internal/app/modules/register.go → func RegisterWatcher(i do.Injector) error {
+internal/app/modules/register.go → func ResolveSites(cfg *config.Config, drupalRoot, workDir string) error {
 internal/app/modules/register.go → func(i do.Injector) error {
 internal/app/modules/register.go → func(i do.Injector) error {
 internal/app/modules/ui/headless.go → func RunHeadless(ctx context.Context, i do.Injector, jsonMode bool) error {

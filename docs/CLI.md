@@ -1,7 +1,8 @@
 # CLI Reference
 
 Complete contract for the `drupal-watcher` binary: commands, flags, exit codes,
-headless/NDJSON streaming, `validate --json/--strict`, and `init`.
+headless/NDJSON streaming, config hot reload, `validate --json/--strict`, and
+`init`.
 
 ## Synopsis
 
@@ -68,11 +69,14 @@ Each event is one or more lines on stdout, with a local `HH:MM:SS` timestamp:
 [15:04:05] clear drush cc plugin (dry-run, exit 0)
   warning output from drush (indented per line)
 [15:04:05] error web/modules/custom/foo/foo.php: Lint: syntax error
+[15:04:05] config reloaded: debounce, routes (restart required: watchMode)
+[15:04:05] error configs/config.yaml: decode YAML config: ...
 ```
 
 - `change`: a file change; batched changes (>1 file) use `change N files (last: path)`.
 - `clear`: a cache clear result; site name is shown in `[site]` when known, `exit N` is the drush exit code, and trimmed stderr is indented underneath. In `--dry-run` mode the duration is omitted and the line shows `(dry-run, exit 0)`.
 - `error`: an engine/watcher/lint error, with the file path when available.
+- `config`: a successful config reload message (`config reloaded: ...`) or, when a reload fails, an `error` line naming `configs/config.yaml`.
 
 ### NDJSON (`--json`)
 
@@ -84,11 +88,13 @@ One JSON object per line on stdout (`headlessEvent` in
 {"type":"clear","time":"2026-01-02T15:04:05Z","site":"site1","commands":"cc plugin","durationMs":312}
 {"type":"clear","time":"2026-01-02T15:04:05Z","commands":"cc plugin","dryRun":true}
 {"type":"error","time":"2026-01-02T15:04:05Z","file":"web/modules/custom/foo/foo.php","error":"lint failed"}
+{"type":"config","time":"2026-01-02T15:04:05Z","message":"config reloaded: debounce"}
+{"type":"config","time":"2026-01-02T15:04:05Z","file":"configs/config.yaml","error":"decode YAML config: ..."}
 ```
 
 | Field | Type | Notes |
 |---|---|---|
-| `type` | string | `change`, `clear`, or `error` |
+| `type` | string | `change`, `clear`, `error`, or `config` |
 | `time` | string | RFC3339Nano timestamp |
 | `file` | string | Path; omitted when empty |
 | `site` | string | Site name; omitted when empty |
@@ -98,7 +104,32 @@ One JSON object per line on stdout (`headlessEvent` in
 | `durationMs` | number | Clear duration in milliseconds; omitted when `0` |
 | `stderr` | string | Trimmed drush stderr; omitted when empty |
 | `dryRun` | bool | `true` for simulated clears in `--dry-run` mode; omitted when false |
+| `message` | string | Successful config reload summary; omitted when empty |
 | `error` | string | Error message; omitted when empty |
+
+## Config hot reload
+
+While the watcher is running, the engine polls the content signature of
+`configs/config.yaml` (and legacy `watcher.config.json`) roughly every 500 ms.
+When the parsed configuration changes, live fields are applied without a
+restart and a `config` event is published (shown in the TUI, plain stream, and
+NDJSON):
+
+- Live fields: `routes` (including multi-site site routes), `patterns`,
+  `excludePatterns`, `debounce`, `commandsPerPattern`, `lintCommands`,
+  `lintTimeoutMs`, `phpCsStandard`, `skipLint`, `drushCmd`, `drushCommand`,
+  `drushArgs`, `postClearCommands`, `notify`, `drupalRoot`, `sites`, and the
+  resolved site list. Watcher routes are added/removed dynamically; the
+  executor, lint checkers, and filters are rebuilt; `--dry-run` is preserved.
+- A manual TUI `lint on|off` toggle survives reloads unless `skipLint` itself
+  changed in the file.
+- Restart-required fields: `watchMode`, `pollInterval`, and
+  `eventBufferSize`. Changes to these are reported in the reload message as
+  `(restart required: ...)` and are not applied until the process restarts.
+- `showLogo` is ignored for reload purposes (the TUI persists that toggle).
+- If the new file cannot be loaded, the previous configuration stays active
+  and a single error event is published for that content; the same broken
+  content is not reported repeatedly. Fixing the file triggers a normal reload.
 
 ## `validate`
 

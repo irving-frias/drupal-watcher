@@ -55,6 +55,33 @@ func TestFormatEventText(t *testing.T) {
 	if !strings.Contains(errLine, "error web/modules/custom/foo/foo.php: Lint: syntax error") {
 		t.Fatalf("unexpected error text: %q", errLine)
 	}
+
+	configLine := formatEventText(core.EngineEvent{
+		Type:      core.EventConfigReload,
+		Message:   "config reloaded: debounce",
+		Timestamp: ts,
+	})
+	if configLine != "[15:04:05] config reloaded: debounce" {
+		t.Fatalf("unexpected config text: %q", configLine)
+	}
+
+	configErrLine := formatEventText(core.EngineEvent{
+		Type:      core.EventConfigReload,
+		File:      "configs/config.yaml",
+		Error:     errors.New("invalid YAML"),
+		Timestamp: ts,
+	})
+	if configErrLine != "[15:04:05] error configs/config.yaml: invalid YAML" {
+		t.Fatalf("unexpected config error text: %q", configErrLine)
+	}
+
+	unknownLine := formatEventText(core.EngineEvent{
+		Type:      core.EventConfigReload,
+		Timestamp: ts,
+	})
+	if unknownLine != "" {
+		t.Fatalf("expected empty config text without message/error, got %q", unknownLine)
+	}
 }
 
 func TestFormatEventJSON(t *testing.T) {
@@ -98,6 +125,25 @@ func TestFormatEventJSON(t *testing.T) {
 	if !strings.Contains(errOut, `"type":"error"`) || !strings.Contains(errOut, `"error":"lint failed"`) {
 		t.Errorf("unexpected error JSON: %s", errOut)
 	}
+
+	configOut := formatEventJSON(core.EngineEvent{
+		Type:      core.EventConfigReload,
+		Message:   "config reloaded: debounce",
+		Timestamp: ts,
+	})
+	if !strings.Contains(configOut, `"type":"config"`) || !strings.Contains(configOut, `"message":"config reloaded: debounce"`) {
+		t.Errorf("unexpected config JSON: %s", configOut)
+	}
+
+	configErrOut := formatEventJSON(core.EngineEvent{
+		Type:      core.EventConfigReload,
+		File:      "configs/config.yaml",
+		Error:     errors.New("invalid YAML"),
+		Timestamp: ts,
+	})
+	if !strings.Contains(configErrOut, `"type":"config"`) || !strings.Contains(configErrOut, `"file":"configs/config.yaml"`) || !strings.Contains(configErrOut, `"error":"invalid YAML"`) {
+		t.Errorf("unexpected config error JSON: %s", configErrOut)
+	}
 }
 
 func waitHeadlessSubscribed(t *testing.T, bus *eventbus.EventBus) {
@@ -105,7 +151,8 @@ func waitHeadlessSubscribed(t *testing.T, bus *eventbus.EventBus) {
 	waitFor(t, time.Second, func() bool {
 		return bus.SubscriberCount(eventbus.TopicFileChange) >= 1 &&
 			bus.SubscriberCount(eventbus.TopicCacheClear) >= 1 &&
-			bus.SubscriberCount(eventbus.TopicError) >= 1
+			bus.SubscriberCount(eventbus.TopicError) >= 1 &&
+			bus.SubscriberCount(eventbus.TopicConfig) >= 1
 	})
 }
 
@@ -151,6 +198,17 @@ func TestRunHeadlessOnPlainTextContract(t *testing.T) {
 		Error:     errors.New("syntax error"),
 		Timestamp: ts,
 	})
+	bus.Publish(eventbus.TopicConfig, core.EngineEvent{
+		Type:      core.EventConfigReload,
+		Message:   "config reloaded: debounce",
+		Timestamp: ts,
+	})
+	bus.Publish(eventbus.TopicConfig, core.EngineEvent{
+		Type:      core.EventConfigReload,
+		File:      "configs/config.yaml",
+		Error:     errors.New("invalid YAML"),
+		Timestamp: ts,
+	})
 
 	wantLines := []string{
 		"[15:04:05] change web/modules/custom/foo/foo.php",
@@ -159,6 +217,8 @@ func TestRunHeadlessOnPlainTextContract(t *testing.T) {
 		"  warn one",
 		"  warn two",
 		"[15:04:05] error bad.php: syntax error",
+		"[15:04:05] config reloaded: debounce",
+		"[15:04:05] error configs/config.yaml: invalid YAML",
 	}
 	waitFor(t, time.Second, func() bool {
 		return strings.Count(strings.TrimRight(out.String(), "\n"), "\n")+1 >= len(wantLines)
@@ -214,9 +274,20 @@ func TestRunHeadlessOnNDJSONContract(t *testing.T) {
 		Error:     errors.New("lint failed"),
 		Timestamp: ts,
 	})
+	bus.Publish(eventbus.TopicConfig, core.EngineEvent{
+		Type:      core.EventConfigReload,
+		Message:   "config reloaded: debounce",
+		Timestamp: ts,
+	})
+	bus.Publish(eventbus.TopicConfig, core.EngineEvent{
+		Type:      core.EventConfigReload,
+		File:      "configs/config.yaml",
+		Error:     errors.New("invalid YAML"),
+		Timestamp: ts,
+	})
 
 	waitFor(t, time.Second, func() bool {
-		return strings.Count(strings.TrimRight(out.String(), "\n"), "\n")+1 >= 3
+		return strings.Count(strings.TrimRight(out.String(), "\n"), "\n")+1 >= 5
 	})
 	cancel()
 	select {
@@ -229,8 +300,8 @@ func TestRunHeadlessOnNDJSONContract(t *testing.T) {
 	}
 
 	raw := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(raw) != 3 {
-		t.Fatalf("expected 3 NDJSON lines, got %d:\n%s", len(raw), out.String())
+	if len(raw) != 5 {
+		t.Fatalf("expected 5 NDJSON lines, got %d:\n%s", len(raw), out.String())
 	}
 	var events []headlessEvent
 	for _, line := range raw {
@@ -251,6 +322,12 @@ func TestRunHeadlessOnNDJSONContract(t *testing.T) {
 	}
 	if events[2].Type != "error" || events[2].Error != "lint failed" {
 		t.Errorf("unexpected error event: %+v", events[2])
+	}
+	if events[3].Type != "config" || events[3].Message != "config reloaded: debounce" || events[3].Error != "" {
+		t.Errorf("unexpected config event: %+v", events[3])
+	}
+	if events[4].Type != "config" || events[4].File != "configs/config.yaml" || events[4].Error != "invalid YAML" {
+		t.Errorf("unexpected config error event: %+v", events[4])
 	}
 }
 
@@ -355,7 +432,7 @@ func TestRunHeadlessOnUnsubscribesOnExit(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			_ = runTest(t, ctx, cancel, bus, &syncBuffer{})
-			for _, topic := range []string{eventbus.TopicFileChange, eventbus.TopicCacheClear, eventbus.TopicError} {
+			for _, topic := range []string{eventbus.TopicFileChange, eventbus.TopicCacheClear, eventbus.TopicError, eventbus.TopicConfig} {
 				if got := bus.SubscriberCount(topic); got != 0 {
 					t.Errorf("topic %s still has %d subscribers after exit", topic, got)
 				}

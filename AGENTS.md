@@ -49,11 +49,11 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `cmd/drupal-watcher/main.go` — Modular entry point with DI container + module system; supports `--json`/`--no-tui`/`--no-color`/`--dry-run`, `validate --json/--strict`, `init [--force]`, and headless streaming (writes to the provided stdout writer)
 - `internal/app/` — DI setup (`Setup()`/`Shutdown()` via `samber/do/v2`), typed wrappers (`app.WorkDir`, `app.DrupalRoot`, `app.DryRun`), `EventBus`
 - `internal/app/modules/register.go` — Provides `app.DryRun`, `*config.Config`, `core.Watcher`, and `core.CommandExecutor` (swaps in `adapters.DryRunExecutor` for `--dry-run`)
-- `internal/app/modules/orchestrator/engine.go` — Engine with EventBus, `EngineConfig`, `NewEngine`, lint toggle (`LintAvailable`, `LintEnabled`, `SetLintEnabled`), per-file lint timeout, lazy rebuild; `resolveCommand` single-pass longest-suffix lookup; `lintCheckerIndex` precomputed per-Engine lint checker lookup
-- `internal/app/modules/orchestrator/register.go` — Provides `*orchestrator.Engine` and builds lint checkers even when `skipLint` starts disabled
-- `internal/app/modules/ui/headless.go` — `RunHeadlessTo`/`RunHeadlessOn` stream engine events as plain text or NDJSON (dry-run clears show `dry-run` and `dryRun:true`)
+- `internal/app/modules/orchestrator/engine.go` — Engine with EventBus, `EngineConfig`, `NewEngine`, lint toggle (`LintAvailable`, `LintEnabled`, `SetLintEnabled`), per-file lint timeout, lazy rebuild; `resolveCommand` single-pass longest-suffix lookup; `lintCheckerIndex` precomputed per-Engine lint checker lookup; hot config reload (`ReloadedConfig`, `ReloadConfig`, `cfgMu`, `ConfigReloader`/`ConfigReloadInterval` polling)
+- `internal/app/modules/orchestrator/register.go` — Provides `*orchestrator.Engine`, builds lint checkers even when `skipLint` starts disabled, and wires `newConfigReloader` (content-signature polling, field diff, dry-run preservation)
+- `internal/app/modules/ui/headless.go` — `RunHeadlessTo`/`RunHeadlessOn` stream engine events as plain text or NDJSON (dry-run clears show `dry-run` and `dryRun:true`; config reloads use type `config` with `message` or `error`)
 - `internal/app/modules/ui/register.go` — Provides the Bubble Tea TUI and bridges EventBus topics to the UI
-- `internal/config/config.go`, `internal/config/pid_*.go` — `Manager` struct with per-root cache, config load/save (YAML camelCase via yaml.v3), atomic writes (`writeFileAtomic`), `RawConfigSettings`, `SaveConfig`, `SaveLogoPreference`, Drupal root detection, atomic single-instance PID management (`WritePid` returns `ErrAlreadyRunning`), `LintCommands`, `LintTimeoutMs`, `PostClearCommands`
+- `internal/config/config.go`, `internal/config/pid_*.go` — `Manager` struct with per-root cache, `LoadConfig`/`LoadConfigFresh` (fresh read without cache or side effects, for hot reload), config load/save (YAML camelCase via yaml.v3), atomic writes (`writeFileAtomic`), `RawConfigSettings`, `SaveConfig`, `SaveLogoPreference`, Drupal root detection, atomic single-instance PID management (`WritePid` returns `ErrAlreadyRunning`), `LintCommands`, `LintTimeoutMs`, `PostClearCommands`
 - `internal/drupal/profile.go` — Drupal/Drush/PHP/runner detection (Drupal 7–12)
 - `internal/drush/` — Drush resolution/execution (`drush.go`), `DrushConfig` interface, post-clear commands and multi-site aliases (`sites.go`)
 - `internal/health/`, `internal/metrics/`, `internal/training/` — Liveness heartbeat, runtime statistics, and context-aware training suggestions
@@ -67,7 +67,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `internal/xdebug/detect.go` — Runner-aware Xdebug detection/disable (DDEV, Lando, host PHP) returning real errors when automatic disable is unavailable
 - `pkg/core/` — Domain interfaces (`Watcher`, `CommandExecutor`, `EventFilter`, `LintChecker`) and models
 - `pkg/adapters/` — Adapter implementations (fsnotify, polling_watcher, hybrid_watcher, drush_executor, dry_run_executor, regex_filter, php_lint, phpcs_lint, yaml_lint, yaml_schema, command_lint, lint_cache, slog_logger)
-- `.github/workflows/build.yml` — CI tests with `-race` + coverage, `go vet`, `golangci-lint`, `govulncheck`, binary smoke test, PHP installer lint/tests; release builds, SHA-256 generation (`.sha256` per asset + `SHA256SUMS`), publishing and automatic patch bump
+- `.github/workflows/build.yml` — CI tests with `-race` + coverage, 60% coverage threshold, `test-macos` job, `project_map.md` drift check, `go vet`, `golangci-lint`, `govulncheck`, binary smoke test, PHP installer lint/tests; release builds, SHA-256 generation (`.sha256` per asset + `SHA256SUMS`), publishing and automatic patch bump
 - `.github/dependabot.yml` — Weekly grouped PRs for Go modules and GitHub Actions, plus Composer metadata
 - `.golangci.yml` — v2 config using the standard linter set
 
@@ -77,19 +77,19 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
   - `cmd/drupal-watcher/main_test.go` — CLI flags, `validate --json/--strict`, `init`, `--dry-run` streaming, exit codes, headless fallback
   - `internal/app/app_test.go` — `Shutdown` returns nil when there are no shutdown errors
   - `internal/app/eventbus/bus_test.go` — publish ordering, backpressure, concurrency
-  - `internal/app/modules/orchestrator/engine_test.go` — engine/lint/toggle/timeout/lifecycle tests, `lintCheckerIndex` parity and concurrency tests
+  - `internal/app/modules/orchestrator/engine_test.go` — engine/lint/toggle/timeout/lifecycle tests, `lintCheckerIndex` parity and concurrency tests, `ReloadConfig`/config polling tests
   - `internal/app/modules/orchestrator/engine_bench_test.go` — command/lint/site resolution benchmarks
-  - `internal/app/modules/orchestrator/register_test.go` — `buildLintCheckers`/`lintCommands` tests
+  - `internal/app/modules/orchestrator/register_test.go` — `buildLintCheckers`/`lintCommands` tests, `diffConfigFields`/`newConfigReloader` tests
   - `internal/app/eventbus/bus_bench_test.go` — publish hot-path benchmark (pre-boxed event)
-  - `internal/app/modules/ui/headless_test.go` — plain/NDJSON event formatting (including dry-run) and unsubscribe-on-exit tests
+  - `internal/app/modules/ui/headless_test.go` — plain/NDJSON event formatting (including dry-run and config reload) and unsubscribe-on-exit tests
   - `internal/app/modules/ui/headless_integration_test.go` — integration test: fake watcher/executor → Engine → EventBus → NDJSON
   - `internal/config/config_test.go` — config load/save, migrations, Drupal 7–12 defaults
   - `internal/drupal/profile_test.go` — version/runner detection and parsing
   - `internal/drush/` — executor, notifications, post-clear commands and site resolution
   - `internal/health/`, `internal/metrics/`, `internal/training/`, `internal/utils/`, `internal/validate/` — package behavior tests (validation, strict warnings, multi-site)
-  - `internal/ui/model_test.go` — command tests (`copy`, `lint on/off`, `twig:debug`, filters)
+  - `internal/ui/model_test.go` — command tests (`copy`, `lint on/off`, `twig:debug`, filters) and config reload event rendering
   - `internal/ui/powermode_test.go` — PowerMode state and particles
-  - `pkg/adapters/*_test.go` — watcher, lint checker, cache, filter and command runner tests; `regex_filter_bench_test.go` and `lint_cache_bench_test.go` benchmarks
+  - `pkg/adapters/*_test.go` — watcher (including dynamic `Add`/`Remove` routes), lint checker, cache, filter and command runner tests; `regex_filter_bench_test.go` and `lint_cache_bench_test.go` benchmarks
   - `bin/install_test.php` — standalone installer assertions (run with `php bin/install_test.php`)
 
 ## Guidelines
@@ -106,7 +106,8 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `lintCommands` keys must be dotted extensions (`.php`, `.html.twig`); entries merge over defaults and `""` disables an extension. `validate` checks key format and executable resolution.
 - `postClearCommands` run via shell after a successful clear; `validate` checks shell syntax when `sh` is available.
 - Hot-path helpers stay allocation-free where practical (`EventBus.Publish`, `PatternFilter.ShouldProcess`, Engine lint lookup); `resolveCommand` uses a single pass with no per-call sort. Re-run benchmarks before committing performance-sensitive changes and update `docs/PERFORMANCE.md`.
-- `Engine.lintCheckerForFile` caches its `lintCheckerIndex` with `sync.Once`; configure `LintCheckers` before starting the engine rather than mutating it afterwards.
+- `Engine.lintCheckerForFile` caches its `lintCheckerIndex` under `cfgMu`; `ReloadConfig` resets it when `LintCheckers` changes. Live config fields (`Routes`, `Patterns`, `ExcludePatterns`, `CommandsPerPattern`, `LintCheckers`, `LintTimeout`, `SkipLint`, `ResolvedSites`, `DrupalRoot`, `Executor`, `SiteExecutorFactory`) are read under `cfgMu.RLock()` and replaced under `cfgMu.Lock()`.
+- Config hot reload polls `configs/config.yaml`/`watcher.config.json` by SHA-256 signature (`newConfigReloader`), applies live fields, updates watcher routes via `Add`/`Remove`, and publishes `config.reload`. `watchMode`, `pollInterval`, and `eventBufferSize` are restart-required; `showLogo` is ignored; invalid config reports one error per content signature and keeps the previous config. A manual `lint on/off` toggle is preserved unless `skipLint` changed.
 - `--dry-run` swaps in `adapters.DryRunExecutor` (no drush, no `postClearCommands`); lint checks still run. `init` refuses to overwrite existing `configs/config.yaml` or a legacy `watcher.config.json` unless `--force` is passed and writes atomically via `Manager.SaveYAMLConfig`.
 - **Releases**: before each release, update `composer.json` → `extra.drupal-watcher-version`. The `build.yml` workflow reads that version, builds all platforms with `-ldflags -X ...internal/app.buildVersion=<version>`, generates `.sha256` files + `SHA256SUMS` for the five archives, creates the tag/release, and auto-bumps the patch post-release. `bin/install.php` refuses checksumless or mismatched downloads. See `docs/RELEASE.md` for the full checklist.
 
@@ -133,18 +134,20 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `file.change` — File change detected
 - `cache.clear` — Drush cache clear executed
 - `error` — Watcher or engine error
+- `config.reload` — Configuration reloaded successfully or failed
 
 ## Key types
 - `config.Config` — Main configuration struct with all watcher settings (includes `SkipLint`, `LintCommands`, `LintTimeoutMs`, `PostClearCommands`, `PhpCsStandard`, `WatchMode`, `PollInterval`, `EventBufferSize`, `ShowLogo`)
 - `config.Manager` — Config cache and file operations; `SaveConfig`, `SaveLogoPreference` (preserves YAML comments/casing/unknown fields)
 - `drush.DrushConfig` — Interface for drush operations (satisfied by config.Config)
 - `drush.DrushResult` — Result of a drush command execution
-- `orchestrator.EngineConfig` — Dependency injection struct for the engine (includes `LintCheckers`, `LintTimeout`, `SkipLint`)
-- `orchestrator.Engine` — Engine with `LintAvailable()`, `LintEnabled()`, `SetLintEnabled(bool)`; starts disabled when `SkipLint` is true
+- `orchestrator.EngineConfig` — Dependency injection struct for the engine (includes `LintCheckers`, `LintTimeout`, `SkipLint`, `ConfigReloader`, `ConfigReloadInterval`)
+- `orchestrator.Engine` — Engine with `LintAvailable()`, `LintEnabled()`, `SetLintEnabled(bool)`, `ReloadConfig(ReloadedConfig)`; starts disabled when `SkipLint` is true
+- `orchestrator.ReloadedConfig` — Live config payload applied by `ReloadConfig` (`Changed`/`RestartRequired` field lists, optional `SkipLint`)
 - `validate.Result` / `validate.Entry` — JSON-serializable validation output (`validate --json`)
 - `ui.LintController` — optional `EngineInfo` extension implemented by `*orchestrator.Engine` for TUI lint toggling
 - `ui.EngineInfo` — interface used by the TUI for stats, start time, and optional lint control
-- `core.EngineEvent` — Event emitted on file changes / cache clears (includes `Changes int` for batch size, used by PowerMode skull detection, and `DryRun bool` for simulated clears)
+- `core.EngineEvent` — Event emitted on file changes / cache clears / config reloads (includes `Changes int` for batch size, used by PowerMode skull detection, `DryRun bool` for simulated clears, and `Message string` for config reload summaries)
 - `core.ExecutionResult` — Executor result including `DryRun bool`
 - `app.DryRun` — typed DI flag set by `modules.RegisterDryRun(dryRun)`; when true `RegisterExecutor` and the multi-site `SiteExecutorFactory` use `adapters.DryRunExecutor`
 - `validate.Options` / `validate.Entry.Warning` — `validate --strict` treats warning entries as failures; JSON warning field is `warning:true` (omitempty)
@@ -152,7 +155,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `core.LintChecker` — Interface for syntax checking before cache clear
 - `core.LintResult` — Result of a lint check (file path + error)
 - `adapters.CommandLintChecker` — Custom lint command runner
-- `headlessEvent` in `internal/app/modules/ui/headless.go` — NDJSON event schema (`type`, `time`, `file`, `site`, `changes`, `commands`, `exitCode`, `durationMs`, `stderr`, `dryRun`, `error`)
+- `headlessEvent` in `internal/app/modules/ui/headless.go` — NDJSON event schema (`type`, `time`, `file`, `site`, `changes`, `commands`, `exitCode`, `durationMs`, `stderr`, `dryRun`, `message`, `error`); `type` is `change`, `clear`, `error`, or `config`
 - `DrupalLogo` in `internal/ui/drupal_logo.go` — Static "Drupal Watcher" text in Mathematical Bold Fraktur (Pricedown Bold style)
 - `PowerMode` in `internal/ui/powermode.go` — Combo counter, energy bar, particle system, overheating levels (Normal→Warm→Hot→Power), cooldown smoke, skull of death at 50+ changes
 
