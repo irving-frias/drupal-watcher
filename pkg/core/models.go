@@ -13,9 +13,9 @@ const (
 )
 
 type FileEvent struct {
-	Path      string
-	Op        Op
-	IsDir     bool
+	Path  string
+	Op    Op
+	IsDir bool
 }
 
 type ExecutionResult struct {
@@ -24,6 +24,7 @@ type ExecutionResult struct {
 	Stderr   string
 	Duration time.Duration
 	Command  string
+	DryRun   bool
 }
 
 type EngineEventType int
@@ -43,6 +44,7 @@ type EngineEvent struct {
 	Duration  time.Duration
 	Stderr    string
 	SiteName  string
+	DryRun    bool
 	Error     error
 	Timestamp time.Time
 }

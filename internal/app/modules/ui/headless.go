@@ -25,13 +25,19 @@ type headlessEvent struct {
 	ExitCode   int    `json:"exitCode,omitempty"`
 	DurationMs int64  `json:"durationMs,omitempty"`
 	Stderr     string `json:"stderr,omitempty"`
+	DryRun     bool   `json:"dryRun,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
 // RunHeadless runs the watcher without the TUI, streaming events to stdout.
 func RunHeadless(ctx context.Context, i do.Injector, jsonMode bool) error {
+	return RunHeadlessTo(ctx, i, os.Stdout, jsonMode)
+}
+
+// RunHeadlessTo runs the watcher without the TUI, streaming events to out.
+func RunHeadlessTo(ctx context.Context, i do.Injector, out io.Writer, jsonMode bool) error {
 	bus := do.MustInvoke[*eventbus.EventBus](i)
-	return RunHeadlessOn(ctx, bus, os.Stdout, jsonMode)
+	return RunHeadlessOn(ctx, bus, out, jsonMode)
 }
 
 // subscribeEngineEvents forwards engine events from all topics to forward
@@ -114,8 +120,13 @@ func formatEventText(evt core.EngineEvent) string {
 		if evt.SiteName != "" {
 			site = " [" + evt.SiteName + "]"
 		}
-		line := fmt.Sprintf("[%s] clear drush %s%s (%s, exit %d)",
-			ts, evt.Commands, site, evt.Duration.Round(time.Millisecond), evt.ExitCode)
+		var line string
+		if evt.DryRun {
+			line = fmt.Sprintf("[%s] clear drush %s%s (dry-run, exit %d)", ts, evt.Commands, site, evt.ExitCode)
+		} else {
+			line = fmt.Sprintf("[%s] clear drush %s%s (%s, exit %d)",
+				ts, evt.Commands, site, evt.Duration.Round(time.Millisecond), evt.ExitCode)
+		}
 		if stderr := strings.TrimSpace(evt.Stderr); stderr != "" {
 			line += "\n  " + strings.ReplaceAll(stderr, "\n", "\n  ")
 		}
@@ -141,6 +152,7 @@ func formatEventJSON(evt core.EngineEvent) string {
 		ExitCode:   evt.ExitCode,
 		DurationMs: evt.Duration.Milliseconds(),
 		Stderr:     strings.TrimSpace(evt.Stderr),
+		DryRun:     evt.DryRun,
 	}
 	if evt.Error != nil {
 		rec.Error = evt.Error.Error()

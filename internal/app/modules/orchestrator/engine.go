@@ -663,6 +663,7 @@ func (e *Engine) publishDrushResult(result core.ExecutionResult, cmdStr string, 
 		Duration:  result.Duration,
 		Stderr:    strings.TrimSpace(result.Stderr),
 		SiteName:  siteName,
+		DryRun:    result.DryRun,
 		Timestamp: time.Now(),
 	})
 }

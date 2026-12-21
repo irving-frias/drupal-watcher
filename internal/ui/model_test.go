@@ -349,3 +349,17 @@ func TestXdebugResultMessage(t *testing.T) {
 		t.Fatalf("expected success message, got %+v", m.events[len(m.events)-1])
 	}
 }
+
+func TestCacheClearDryRunMessage(t *testing.T) {
+	m := newTestModel(false)
+	_, _ = m.Update(engineEventMsg{Event: core.EngineEvent{
+		Type:      core.EventCacheClear,
+		Commands:  "cc plugin",
+		SiteName:  "site1",
+		DryRun:    true,
+		Timestamp: time.Now(),
+	}})
+	if got := lastEventContent(m); !strings.Contains(got, "drush cc plugin [site1] (dry-run, exit 0)") {
+		t.Fatalf("unexpected dry-run clear message: %q", got)
+	}
+}

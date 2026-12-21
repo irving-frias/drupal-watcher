@@ -7,3 +7,7 @@ package app
 type WorkDir string
 
 type DrupalRoot string
+
+// DryRun reports whether drush cache clears should be simulated instead of
+// executed.
+type DryRun bool

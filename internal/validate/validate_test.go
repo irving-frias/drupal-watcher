@@ -470,3 +470,70 @@ func TestValidateSitesSingleSiteNoop(t *testing.T) {
 		t.Fatalf("expected no entries for single-site, got %+v", res)
 	}
 }
+
+func TestFinalizeResultStrictTreatsWarningsAsErrors(t *testing.T) {
+	t.Run("warning without strict still passes", func(t *testing.T) {
+		res := Result{Pass: true, Entries: []Entry{{Field: "drupal", Message: "unknown", OK: true, Warning: true}}}
+		finalizeResult(&res, false)
+		if !res.Pass {
+			t.Fatal("expected pass without strict")
+		}
+		if summary := res.Entries[len(res.Entries)-1]; !summary.OK || summary.Message != "All checks passed" {
+			t.Fatalf("unexpected summary: %+v", summary)
+		}
+	})
+
+	t.Run("warning with strict fails", func(t *testing.T) {
+		res := Result{Pass: true, Entries: []Entry{{Field: "drupal", Message: "unknown", OK: true, Warning: true}}}
+		finalizeResult(&res, true)
+		if res.Pass {
+			t.Fatal("expected strict validation to fail on warnings")
+		}
+		summary := res.Entries[len(res.Entries)-1]
+		if summary.OK || !strings.Contains(summary.Message, "--strict") {
+			t.Fatalf("unexpected summary: %+v", summary)
+		}
+		if !res.Entries[0].Warning || !res.Entries[0].OK {
+			t.Fatalf("warning entry was modified: %+v", res.Entries[0])
+		}
+	})
+
+	t.Run("strict without warnings passes", func(t *testing.T) {
+		res := Result{Pass: true, Entries: []Entry{{Field: "config", Message: "ok", OK: true}}}
+		finalizeResult(&res, true)
+		if !res.Pass {
+			t.Fatal("expected strict validation to pass without warnings")
+		}
+	})
+
+	t.Run("existing failure stays failed", func(t *testing.T) {
+		res := Result{Pass: false, Entries: []Entry{{Field: "routes[0]", Message: "missing"}}}
+		finalizeResult(&res, true)
+		if res.Pass {
+			t.Fatal("expected failure to remain failed")
+		}
+		if summary := res.Entries[len(res.Entries)-1]; summary.Message != "Some checks failed" {
+			t.Fatalf("unexpected summary: %+v", summary)
+		}
+	})
+}
+
+func TestValidateLegacyJSONConfigEntryIsWarning(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "watcher.config.json"), []byte(`{}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := Validate(root)
+	found := false
+	for _, entry := range result.Entries {
+		if entry.Field == "config.yaml" {
+			found = true
+			if !entry.OK || !entry.Warning || !strings.Contains(entry.Message, "JSON legacy") {
+				t.Fatalf("expected warning for legacy JSON config, got %+v", entry)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("missing config.yaml entry in %+v", result.Entries)
+	}
+}

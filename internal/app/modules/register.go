@@ -15,6 +15,19 @@ import (
 	"github.com/samber/do/v2"
 )
 
+// RegisterDryRun provides the DryRun runtime flag to the injector.
+func RegisterDryRun(dryRun bool) func(i do.Injector) error {
+	return func(i do.Injector) error {
+		do.ProvideValue(i, app.DryRun(dryRun))
+		return nil
+	}
+}
+
+func isDryRun(i do.Injector) bool {
+	v, err := do.Invoke[app.DryRun](i)
+	return err == nil && bool(v)
+}
+
 // RegisterConfig provides Config, WorkDir, and DrupalRoot to the injector.
 func RegisterConfig(root string) func(i do.Injector) error {
 	return func(i do.Injector) error {
@@ -48,8 +61,13 @@ func RegisterConfig(root string) func(i do.Injector) error {
 	}
 }
 
-// RegisterExecutor provides core.CommandExecutor to the injector.
+// RegisterExecutor provides core.CommandExecutor to the injector. In dry-run
+// mode it provides an executor that records commands without running them.
 func RegisterExecutor(i do.Injector) error {
+	if isDryRun(i) {
+		do.ProvideValue(i, core.CommandExecutor(adapters.NewDryRunExecutor()))
+		return nil
+	}
 	cfg := do.MustInvoke[*config.Config](i)
 	exec := adapters.NewDrushExecutor(cfg)
 	do.ProvideValue(i, core.CommandExecutor(exec))

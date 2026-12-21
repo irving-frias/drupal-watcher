@@ -25,6 +25,10 @@ func Register(i do.Injector) error {
 	bus := do.MustInvoke[*eventbus.EventBus](i)
 	dr := do.MustInvoke[app.DrupalRoot](i)
 	workDir := do.MustInvoke[app.WorkDir](i)
+	dryRun := false
+	if v, err := do.Invoke[app.DryRun](i); err == nil {
+		dryRun = bool(v)
+	}
 
 	filters := []core.EventFilter{
 		adapters.NewPatternFilter(cfg.Patterns),
@@ -36,24 +40,22 @@ func Register(i do.Injector) error {
 	lintCheckers = wrapWithCache(lintCheckers)
 
 	engine := NewEngine(EngineConfig{
-		Watcher:  watcher,
-		Executor: exec,
-		SiteExecutorFactory: func(site core.SiteInfo) core.CommandExecutor {
-			return adapters.NewSiteAwareDrushExecutor(cfg, site.Name, site.URI)
-		},
-		Filters:            filters,
-		LintCheckers:       lintCheckers,
-		LintTimeout:        time.Duration(cfg.GetLintTimeoutMs()) * time.Millisecond,
-		SkipLint:           cfg.SkipLint,
-		EventBus:           bus,
-		Logger:             adapters.NewDiscardLogger(),
-		Debounce:           cfg.Debounce,
-		Patterns:           cfg.Patterns,
-		ExcludePatterns:    cfg.ExcludePatterns,
-		CommandsPerPattern: cfg.CommandsPerPattern,
-		ResolvedSites:      cfg.GetResolvedSites(),
-		DrupalRoot:         string(dr),
-		Routes:             cfg.Routes,
+		Watcher:             watcher,
+		Executor:            exec,
+		SiteExecutorFactory: siteExecutorFactory(cfg, dryRun),
+		Filters:             filters,
+		LintCheckers:        lintCheckers,
+		LintTimeout:         time.Duration(cfg.GetLintTimeoutMs()) * time.Millisecond,
+		SkipLint:            cfg.SkipLint,
+		EventBus:            bus,
+		Logger:              adapters.NewDiscardLogger(),
+		Debounce:            cfg.Debounce,
+		Patterns:            cfg.Patterns,
+		ExcludePatterns:     cfg.ExcludePatterns,
+		CommandsPerPattern:  cfg.CommandsPerPattern,
+		ResolvedSites:       cfg.GetResolvedSites(),
+		DrupalRoot:          string(dr),
+		Routes:              cfg.Routes,
 	})
 
 	pterm.Info.Printfln("Routes: %s", pterm.Cyan(strings.Join(cfg.Routes, ", ")))
@@ -62,6 +64,17 @@ func Register(i do.Injector) error {
 
 	do.ProvideValue(i, engine)
 	return nil
+}
+
+func siteExecutorFactory(cfg *config.Config, dryRun bool) func(site core.SiteInfo) core.CommandExecutor {
+	if dryRun {
+		return func(core.SiteInfo) core.CommandExecutor {
+			return adapters.NewDryRunExecutor()
+		}
+	}
+	return func(site core.SiteInfo) core.CommandExecutor {
+		return adapters.NewSiteAwareDrushExecutor(cfg, site.Name, site.URI)
+	}
 }
 
 // Run starts the engine in a goroutine and blocks until ctx is done.

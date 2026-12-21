@@ -46,12 +46,12 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `bin/drupal-watcher` — PHP launcher (`#!/usr/bin/env php`); runs `install.php` on every launch (quick marker check, no network when current) then execs Go binary
 - `bin/install.php` — Binary downloader (vendor/bin entry managed by Composer via the `bin` field in `composer.json`); selects the release tag from `DRUPAL_WATCHER_VERSION`, the package's `extra.drupal-watcher-version`, or the latest GitHub release; verifies the release `.sha256` before downloading/installing, installs atomically (temp extraction on Windows), and validates supported platforms. `DRUPAL_WATCHER_SKIP_CHECKSUM=1` is only for legacy releases without checksums. Defines `DRUPAL_WATCHER_INSTALL_LIB_ONLY` to load functions without downloading.
 - `bin/install_test.php` — Standalone PHP assertions for `install.php` (no PHPUnit/network needed): platform mapping, checksum parsing/matching, skip flag, version marker, vendor bin discovery, cleanup.
-- `cmd/drupal-watcher/main.go` — Modular entry point with DI container + module system; supports `--json`/`--no-tui`/`--no-color`, `validate --json`, and headless streaming
-- `internal/app/` — DI setup (`Setup()`/`Shutdown()` via `samber/do/v2`), typed wrappers (`app.WorkDir`, `app.DrupalRoot`), `EventBus`
-- `internal/app/modules/register.go` — Provides `*config.Config`, `core.Watcher`, and `core.CommandExecutor` services
+- `cmd/drupal-watcher/main.go` — Modular entry point with DI container + module system; supports `--json`/`--no-tui`/`--no-color`/`--dry-run`, `validate --json/--strict`, `init [--force]`, and headless streaming (writes to the provided stdout writer)
+- `internal/app/` — DI setup (`Setup()`/`Shutdown()` via `samber/do/v2`), typed wrappers (`app.WorkDir`, `app.DrupalRoot`, `app.DryRun`), `EventBus`
+- `internal/app/modules/register.go` — Provides `app.DryRun`, `*config.Config`, `core.Watcher`, and `core.CommandExecutor` (swaps in `adapters.DryRunExecutor` for `--dry-run`)
 - `internal/app/modules/orchestrator/engine.go` — Engine with EventBus, `EngineConfig`, `NewEngine`, lint toggle (`LintAvailable`, `LintEnabled`, `SetLintEnabled`), per-file lint timeout, lazy rebuild; `resolveCommand` single-pass longest-suffix lookup; `lintCheckerIndex` precomputed per-Engine lint checker lookup
 - `internal/app/modules/orchestrator/register.go` — Provides `*orchestrator.Engine` and builds lint checkers even when `skipLint` starts disabled
-- `internal/app/modules/ui/headless.go` — `RunHeadlessOn` streams engine events as plain text or NDJSON
+- `internal/app/modules/ui/headless.go` — `RunHeadlessTo`/`RunHeadlessOn` stream engine events as plain text or NDJSON (dry-run clears show `dry-run` and `dryRun:true`)
 - `internal/app/modules/ui/register.go` — Provides the Bubble Tea TUI and bridges EventBus topics to the UI
 - `internal/config/config.go`, `internal/config/pid_*.go` — `Manager` struct with per-root cache, config load/save (YAML camelCase via yaml.v3), atomic writes (`writeFileAtomic`), `RawConfigSettings`, `SaveConfig`, `SaveLogoPreference`, Drupal root detection, atomic single-instance PID management (`WritePid` returns `ErrAlreadyRunning`), `LintCommands`, `LintTimeoutMs`, `PostClearCommands`
 - `internal/drupal/profile.go` — Drupal/Drush/PHP/runner detection (Drupal 7–12)
@@ -59,14 +59,14 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `internal/health/`, `internal/metrics/`, `internal/training/` — Liveness heartbeat, runtime statistics, and context-aware training suggestions
 - `internal/ui/` — Bubble Tea TUI (model, view, update, styles, messages, powermode, drupal_logo); commands include `copy`, `lint on|off`, `twig:debug on|off`
 - `internal/utils/` — Colors and formatting helpers
-- `internal/validate/` — `validate` command checks config, Drupal/PHP/drush/PHPCS, sites, `commandsPerPattern`, `lintCommands` (extension format + command), and `postClearCommands` (shell syntax when `sh` exists)
+- `internal/validate/` — `validate` command checks config, Drupal/PHP/drush/PHPCS, sites, `commandsPerPattern`, `lintCommands` (extension format + command), and `postClearCommands` (shell syntax when `sh` exists); `ValidateWithOptions`/`Options{Strict}` treats `Entry.Warning` entries as errors
 - `docs/CLI.md` — CLI contract: commands, flags, exit codes, plain/NDJSON event schema, and `validate --json` output
 - `docs/PERFORMANCE.md` — Benchmark commands, before/after results, and lint lookup index design notes
 - `docs/RELEASE.md` — Version source of truth, CI build/release stages, checksums, installer verification, and post-release checklist
 - `internal/app/version.go` — `PkgVersion()` returns the version injected at build time (`-ldflags -X ...internal/app.buildVersion=...`) or falls back to `composer.json`; release binaries report the tag outside a project root
 - `internal/xdebug/detect.go` — Runner-aware Xdebug detection/disable (DDEV, Lando, host PHP) returning real errors when automatic disable is unavailable
 - `pkg/core/` — Domain interfaces (`Watcher`, `CommandExecutor`, `EventFilter`, `LintChecker`) and models
-- `pkg/adapters/` — Adapter implementations (fsnotify, polling_watcher, hybrid_watcher, drush_executor, regex_filter, php_lint, phpcs_lint, yaml_lint, yaml_schema, command_lint, lint_cache, slog_logger)
+- `pkg/adapters/` — Adapter implementations (fsnotify, polling_watcher, hybrid_watcher, drush_executor, dry_run_executor, regex_filter, php_lint, phpcs_lint, yaml_lint, yaml_schema, command_lint, lint_cache, slog_logger)
 - `.github/workflows/build.yml` — CI tests with `-race` + coverage, `go vet`, `golangci-lint`, `govulncheck`, binary smoke test, PHP installer lint/tests; release builds, SHA-256 generation (`.sha256` per asset + `SHA256SUMS`), publishing and automatic patch bump
 - `.github/dependabot.yml` — Weekly grouped PRs for Go modules and GitHub Actions, plus Composer metadata
 - `.golangci.yml` — v2 config using the standard linter set
@@ -74,19 +74,19 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 ## Test structure
 - No `tests/` directory: all Go tests are colocated with their package as `_test.go`, using `testdata/` fixtures where needed.
 - Representative test files:
-  - `cmd/drupal-watcher/main_test.go` — CLI flags, `validate --json`, exit codes, headless fallback
+  - `cmd/drupal-watcher/main_test.go` — CLI flags, `validate --json/--strict`, `init`, `--dry-run` streaming, exit codes, headless fallback
   - `internal/app/app_test.go` — `Shutdown` returns nil when there are no shutdown errors
   - `internal/app/eventbus/bus_test.go` — publish ordering, backpressure, concurrency
   - `internal/app/modules/orchestrator/engine_test.go` — engine/lint/toggle/timeout/lifecycle tests, `lintCheckerIndex` parity and concurrency tests
   - `internal/app/modules/orchestrator/engine_bench_test.go` — command/lint/site resolution benchmarks
   - `internal/app/modules/orchestrator/register_test.go` — `buildLintCheckers`/`lintCommands` tests
   - `internal/app/eventbus/bus_bench_test.go` — publish hot-path benchmark (pre-boxed event)
-  - `internal/app/modules/ui/headless_test.go` — plain/NDJSON event formatting and unsubscribe-on-exit tests
+  - `internal/app/modules/ui/headless_test.go` — plain/NDJSON event formatting (including dry-run) and unsubscribe-on-exit tests
   - `internal/app/modules/ui/headless_integration_test.go` — integration test: fake watcher/executor → Engine → EventBus → NDJSON
   - `internal/config/config_test.go` — config load/save, migrations, Drupal 7–12 defaults
   - `internal/drupal/profile_test.go` — version/runner detection and parsing
   - `internal/drush/` — executor, notifications, post-clear commands and site resolution
-  - `internal/health/`, `internal/metrics/`, `internal/training/`, `internal/utils/`, `internal/validate/` — package behavior tests
+  - `internal/health/`, `internal/metrics/`, `internal/training/`, `internal/utils/`, `internal/validate/` — package behavior tests (validation, strict warnings, multi-site)
   - `internal/ui/model_test.go` — command tests (`copy`, `lint on/off`, `twig:debug`, filters)
   - `internal/ui/powermode_test.go` — PowerMode state and particles
   - `pkg/adapters/*_test.go` — watcher, lint checker, cache, filter and command runner tests; `regex_filter_bench_test.go` and `lint_cache_bench_test.go` benchmarks
@@ -107,6 +107,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `postClearCommands` run via shell after a successful clear; `validate` checks shell syntax when `sh` is available.
 - Hot-path helpers stay allocation-free where practical (`EventBus.Publish`, `PatternFilter.ShouldProcess`, Engine lint lookup); `resolveCommand` uses a single pass with no per-call sort. Re-run benchmarks before committing performance-sensitive changes and update `docs/PERFORMANCE.md`.
 - `Engine.lintCheckerForFile` caches its `lintCheckerIndex` with `sync.Once`; configure `LintCheckers` before starting the engine rather than mutating it afterwards.
+- `--dry-run` swaps in `adapters.DryRunExecutor` (no drush, no `postClearCommands`); lint checks still run. `init` refuses to overwrite existing `configs/config.yaml` or a legacy `watcher.config.json` unless `--force` is passed and writes atomically via `Manager.SaveYAMLConfig`.
 - **Releases**: before each release, update `composer.json` → `extra.drupal-watcher-version`. The `build.yml` workflow reads that version, builds all platforms with `-ldflags -X ...internal/app.buildVersion=<version>`, generates `.sha256` files + `SHA256SUMS` for the five archives, creates the tag/release, and auto-bumps the patch post-release. `bin/install.php` refuses checksumless or mismatched downloads. See `docs/RELEASE.md` for the full checklist.
 
 ## DI services (samber/do/v2 types)
@@ -143,11 +144,15 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `validate.Result` / `validate.Entry` — JSON-serializable validation output (`validate --json`)
 - `ui.LintController` — optional `EngineInfo` extension implemented by `*orchestrator.Engine` for TUI lint toggling
 - `ui.EngineInfo` — interface used by the TUI for stats, start time, and optional lint control
-- `core.EngineEvent` — Event emitted on file changes / cache clears (includes `Changes int` field for batch size, used by PowerMode skull detection)
+- `core.EngineEvent` — Event emitted on file changes / cache clears (includes `Changes int` for batch size, used by PowerMode skull detection, and `DryRun bool` for simulated clears)
+- `core.ExecutionResult` — Executor result including `DryRun bool`
+- `app.DryRun` — typed DI flag set by `modules.RegisterDryRun(dryRun)`; when true `RegisterExecutor` and the multi-site `SiteExecutorFactory` use `adapters.DryRunExecutor`
+- `validate.Options` / `validate.Entry.Warning` — `validate --strict` treats warning entries as failures; JSON warning field is `warning:true` (omitempty)
+- `initResult` in `cmd/drupal-watcher/main.go` — `init --json` schema (`path`, `created`, `overwritten`, `drupalRoot`, `drupalVersion`, `runner`)
 - `core.LintChecker` — Interface for syntax checking before cache clear
 - `core.LintResult` — Result of a lint check (file path + error)
 - `adapters.CommandLintChecker` — Custom lint command runner
-- `headlessEvent` in `internal/app/modules/ui/headless.go` — NDJSON event schema (`type`, `time`, `file`, `site`, `changes`, `commands`, `exitCode`, `durationMs`, `stderr`, `error`)
+- `headlessEvent` in `internal/app/modules/ui/headless.go` — NDJSON event schema (`type`, `time`, `file`, `site`, `changes`, `commands`, `exitCode`, `durationMs`, `stderr`, `dryRun`, `error`)
 - `DrupalLogo` in `internal/ui/drupal_logo.go` — Static "Drupal Watcher" text in Mathematical Bold Fraktur (Pricedown Bold style)
 - `PowerMode` in `internal/ui/powermode.go` — Combo counter, energy bar, particle system, overheating levels (Normal→Warm→Hot→Power), cooldown smoke, skull of death at 50+ changes
 

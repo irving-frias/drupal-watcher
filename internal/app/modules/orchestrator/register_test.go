@@ -6,6 +6,7 @@ import (
 
 	"github.com/irving-frias/drupal-watcher/internal/config"
 	"github.com/irving-frias/drupal-watcher/pkg/adapters"
+	"github.com/irving-frias/drupal-watcher/pkg/core"
 )
 
 func TestBuildLintCheckersHonorsCustomCommands(t *testing.T) {
@@ -133,5 +134,19 @@ func TestBuildLintCheckersAvailableWhenSkipLint(t *testing.T) {
 	e.SetLintEnabled(true)
 	if !e.LintEnabled() {
 		t.Fatal("expected lint to be enabled after runtime toggle")
+	}
+}
+
+func TestSiteExecutorFactoryDryRun(t *testing.T) {
+	site := core.SiteInfo{Name: "site1", URI: "https://site1.local"}
+
+	dry := siteExecutorFactory(&config.Config{}, true)
+	if _, ok := dry(site).(*adapters.DryRunExecutor); !ok {
+		t.Fatalf("expected dry-run executor, got %T", dry(site))
+	}
+
+	normal := siteExecutorFactory(&config.Config{}, false)
+	if _, ok := normal(site).(*adapters.SiteAwareDrushExecutor); !ok {
+		t.Fatalf("expected site-aware executor, got %T", normal(site))
 	}
 }

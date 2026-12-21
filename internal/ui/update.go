@@ -355,6 +355,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.siteClears[evt.SiteName]++
 			}
 			line := fmt.Sprintf("drush %s%s (%v, exit %d)", evt.Commands, tag, evt.Duration.Round(time.Millisecond), evt.ExitCode)
+			if evt.DryRun {
+				line = fmt.Sprintf("drush %s%s (dry-run, exit %d)", evt.Commands, tag, evt.ExitCode)
+			}
 			if evt.Stderr != "" {
 				line += "\n" + dim.Render(evt.Stderr)
 			}

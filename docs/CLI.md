@@ -1,17 +1,18 @@
 # CLI Reference
 
 Complete contract for the `drupal-watcher` binary: commands, flags, exit codes,
-headless/NDJSON streaming, and `validate --json`.
+headless/NDJSON streaming, `validate --json/--strict`, and `init`.
 
 ## Synopsis
 
 ```text
-drupal-watcher [root] [flags]              Start the watcher (TUI or headless)
-drupal-watcher start [flags]               Same as above (current directory)
-drupal-watcher watch [flags]               Same as above (current directory)
-drupal-watcher validate [root] [--json]    Validate config and environment
-drupal-watcher version                     Print version and Go runtime
-drupal-watcher help                        Show usage
+drupal-watcher [root] [flags]                      Start the watcher (TUI or headless)
+drupal-watcher start [flags]                       Same as above (current directory)
+drupal-watcher watch [flags]                       Same as above (current directory)
+drupal-watcher validate [root] [--json] [--strict] Validate config and environment
+drupal-watcher init [root] [--json] [--force]      Create configs/config.yaml with defaults
+drupal-watcher version                             Print version and Go runtime
+drupal-watcher help                                Show usage
 ```
 
 `root` defaults to the current directory. To watch a different project, pass
@@ -23,14 +24,19 @@ its path as the first positional argument: `drupal-watcher /path/to/project`.
 | Flag | Description |
 |---|---|
 | `--no-tui`, `--plain` | Disable the TUI and stream plain-text events |
-| `--json` | Implies `--no-tui`; stream events as NDJSON, or make `validate` print JSON |
+| `--json` | Implies `--no-tui`; stream events as NDJSON, or make `validate`/`init` print JSON |
+| `--dry-run` | Simulate cache clears: drush and `postClearCommands` are not executed |
+| `--strict` | Treat `validate` warnings as errors (`validate` only) |
+| `--force` | Overwrite an existing `configs/config.yaml` (`init` only) |
 | `--no-color` | Disable colored output (also honors `NO_COLOR`) |
 | `-h`, `--help`, `help` | Show usage and exit |
 | `-V`, `--version`, `version` | Print version and Go runtime and exit |
 
 Flags may appear before or after the command/root. `TERM=dumb` forces headless
 mode, and stdout that is not a terminal (pipes, files, CI) automatically falls
-back to headless mode.
+back to headless mode. Using `--strict` with anything other than `validate`,
+`--force` with anything other than `init`, or `--dry-run` with `validate`/`init`
+fails with exit code `1` and an error on stderr.
 
 When `--json` is active, internal status output is suppressed so stdout stays
 clean for NDJSON events or `validate` JSON. Errors are written to stderr.
@@ -40,7 +46,7 @@ clean for NDJSON events or `validate` JSON. Errors are written to stderr.
 | Code | Meaning |
 |---:|---|
 | `0` | `help`/`version` completed, `validate` passed, or the watcher stopped normally |
-| `1` | `validate` reported at least one failed check, another watcher instance is already running for the project, or app initialization failed (`Init: ...` on stderr) |
+| `1` | `validate` reported at least one failed check (including warnings with `--strict`), `init` failed (existing config without `--force`, missing root, or write error), a flag was used with an unsupported command, another watcher instance is already running for the project, or app initialization failed (`Init: ...` on stderr) |
 
 Notes on edge cases preserved for compatibility:
 
@@ -59,12 +65,13 @@ Each event is one or more lines on stdout, with a local `HH:MM:SS` timestamp:
 [15:04:05] change web/modules/custom/foo/foo.module
 [15:04:05] change 3 files (last: web/modules/custom/foo/foo.php)
 [15:04:05] clear drush cc plugin [site1] (312ms, exit 0)
+[15:04:05] clear drush cc plugin (dry-run, exit 0)
   warning output from drush (indented per line)
 [15:04:05] error web/modules/custom/foo/foo.php: Lint: syntax error
 ```
 
 - `change`: a file change; batched changes (>1 file) use `change N files (last: path)`.
-- `clear`: a cache clear result; site name is shown in `[site]` when known, `exit N` is the drush exit code, and trimmed stderr is indented underneath.
+- `clear`: a cache clear result; site name is shown in `[site]` when known, `exit N` is the drush exit code, and trimmed stderr is indented underneath. In `--dry-run` mode the duration is omitted and the line shows `(dry-run, exit 0)`.
 - `error`: an engine/watcher/lint error, with the file path when available.
 
 ### NDJSON (`--json`)
@@ -75,6 +82,7 @@ One JSON object per line on stdout (`headlessEvent` in
 ```json
 {"type":"change","time":"2026-01-02T15:04:05Z","file":"web/modules/custom/foo/foo.php","changes":1}
 {"type":"clear","time":"2026-01-02T15:04:05Z","site":"site1","commands":"cc plugin","durationMs":312}
+{"type":"clear","time":"2026-01-02T15:04:05Z","commands":"cc plugin","dryRun":true}
 {"type":"error","time":"2026-01-02T15:04:05Z","file":"web/modules/custom/foo/foo.php","error":"lint failed"}
 ```
 
@@ -89,11 +97,12 @@ One JSON object per line on stdout (`headlessEvent` in
 | `exitCode` | number | Drush exit code; omitted when `0` (failed clears show a non-zero code) |
 | `durationMs` | number | Clear duration in milliseconds; omitted when `0` |
 | `stderr` | string | Trimmed drush stderr; omitted when empty |
+| `dryRun` | bool | `true` for simulated clears in `--dry-run` mode; omitted when false |
 | `error` | string | Error message; omitted when empty |
 
 ## `validate`
 
-`validate [root] [--json]` loads config and checks:
+`validate [root] [--json] [--strict]` loads config and checks:
 
 - config load and `configs/config.yaml` presence (JSON legacy fallback is allowed)
 - Drupal root directory, Drupal version/profile, PHP and drush availability
@@ -111,6 +120,12 @@ One JSON object per line on stdout (`headlessEvent` in
 syntax and resolution. See [SECURITY.md](../SECURITY.md#trust-model-for-configurable-commands)
 for the trust model of command-bearing configuration fields.
 
+Some checks can succeed as warnings: using a legacy `watcher.config.json`
+without `configs/config.yaml` (`config.yaml` entry), or not detecting a Drupal
+version (`drupal` entry, generic defaults apply). Warnings are reported with
+`"warning": true` and `ok: true`; with `--strict` any warning fails validation
+(exit code `1`) and the summary reports that warnings were treated as errors.
+
 With `--json`, stdout is a single JSON object (`Result` in
 `internal/validate/validate.go`):
 
@@ -125,8 +140,36 @@ With `--json`, stdout is a single JSON object (`Result` in
 | `entries[].field` | string | Check identifier, e.g. `config`, `routes[0]`, `lintCommands[.php]`, `summary` |
 | `entries[].message` | string | Human-readable result |
 | `entries[].ok` | bool | Always present; omitted fields serialize as `false` |
+| `entries[].warning` | bool | `true` for warning entries; omitted when false |
 
 Exit code is `0` when `pass` is `true`, otherwise `1`.
+
+## `init`
+
+`init [root] [--json] [--force]` detects the Drupal root/version and runner and
+writes `configs/config.yaml` with the same defaults the watcher would generate
+on first run (Drupal 7 through 12 aware routes, patterns, cache-clear commands,
+and lint commands). It does not start the watcher.
+
+- Missing project root: error on stderr, exit `1`.
+- Existing `configs/config.yaml`, or an existing legacy `watcher.config.json`:
+  refused with an error on stderr and exit `1`, leaving existing files intact.
+- `--force`: overwrites `configs/config.yaml` (a legacy `watcher.config.json` is
+  left in place and becomes lower precedence than the new YAML config).
+- `--json`: prints one JSON object on stdout:
+
+```json
+{"path":"configs/config.yaml","created":true,"drupalRoot":"web","drupalVersion":"11.2.1","runner":"ddev"}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `path` | string | Path to the written config (slash-separated) |
+| `created` | bool | `true` when the file was written |
+| `overwritten` | bool | `true` when `--force` replaced an existing file; omitted when false |
+| `drupalRoot` | string | Detected Drupal root; omitted when empty |
+| `drupalVersion` | string | Detected Drupal version; omitted when unknown |
+| `runner` | string | Detected runner (`ddev`, `lando`); omitted when host PHP |
 
 ## Examples
 
@@ -142,6 +185,15 @@ vendor/bin/drupal-watcher --no-tui --no-color
 
 # Validate with JSON output (for scripts/CI)
 vendor/bin/drupal-watcher validate . --json
+
+# Fail CI on warnings such as undetected Drupal version
+vendor/bin/drupal-watcher validate . --strict
+
+# Create configs/config.yaml without starting the watcher
+vendor/bin/drupal-watcher init
+
+# Stream dry-run events (no drush execution)
+vendor/bin/drupal-watcher start --json --dry-run
 
 # Version / help
 vendor/bin/drupal-watcher version

@@ -46,6 +46,7 @@ cmd/drupal-watcher/main.go
 ./internal/xdebug/detect.go
 ./pkg/adapters/command_lint.go
 ./pkg/adapters/drush_executor.go
+./pkg/adapters/dry_run_executor.go
 ./pkg/adapters/fsnotify_watcher.go
 ./pkg/adapters/hybrid_watcher.go
 ./pkg/adapters/lint_cache.go
@@ -99,6 +100,7 @@ internal/app/eventbus/bus.go → type EventBus struct {
 internal/app/modules/orchestrator/engine.go → type Engine struct {
 internal/app/modules/orchestrator/engine.go → type EngineConfig struct {
 internal/app/types.go → type DrupalRoot string
+internal/app/types.go → type DryRun bool
 internal/app/types.go → type WorkDir string
 internal/config/config.go → type Config struct {
 internal/config/config.go → type Manager struct {
@@ -116,10 +118,12 @@ internal/ui/powermode.go → type PowerLevel int
 internal/ui/powermode.go → type PowerMode struct {
 internal/utils/utils.go → type MemStats struct {
 internal/validate/validate.go → type Entry struct {
+internal/validate/validate.go → type Options struct {
 internal/validate/validate.go → type Result struct {
 pkg/adapters/command_lint.go → type CommandLintChecker struct {
 pkg/adapters/drush_executor.go → type DrushExecutor struct {
 pkg/adapters/drush_executor.go → type SiteAwareDrushExecutor struct {
+pkg/adapters/dry_run_executor.go → type DryRunExecutor struct{}
 pkg/adapters/fsnotify_watcher.go → type FSNotifyWatcher struct {
 pkg/adapters/fsnotify_watcher.go → type WatcherOptions struct {
 pkg/adapters/hybrid_watcher.go → type HybridWatcher struct {
@@ -152,8 +156,10 @@ internal/app/modules/orchestrator/register.go → func Run(i do.Injector, ctx co
 internal/app/modules/register.go → func RegisterExecutor(i do.Injector) error {
 internal/app/modules/register.go → func RegisterWatcher(i do.Injector) error {
 internal/app/modules/register.go → func(i do.Injector) error {
+internal/app/modules/register.go → func(i do.Injector) error {
 internal/app/modules/ui/headless.go → func RunHeadless(ctx context.Context, i do.Injector, jsonMode bool) error {
 internal/app/modules/ui/headless.go → func RunHeadlessOn(ctx context.Context, bus *eventbus.EventBus, out io.Writer, jsonMode bool) error {
+internal/app/modules/ui/headless.go → func RunHeadlessTo(ctx context.Context, i do.Injector, out io.Writer, jsonMode bool) error {
 internal/app/modules/ui/register.go → func Register(i do.Injector) error {
 internal/app/modules/ui/register.go → func Run(ctx context.Context, i do.Injector) error {
 internal/app/version.go → func PkgVersion() string {
@@ -218,6 +224,7 @@ internal/utils/utils.go → func SetColorsEnabled(v bool) {
 internal/utils/utils.go → func Timestamp() string {
 internal/utils/utils.go → func Yellow(s string) string { return pterm.FgYellow.Sprint(s) }
 internal/validate/validate.go → func Validate(root string) Result {
+internal/validate/validate.go → func ValidateWithOptions(root string, opts Options) Result {
 internal/xdebug/detect.go → func Detect() bool {
 internal/xdebug/detect.go → func DetectAt(root string) bool {
 internal/xdebug/detect.go → func Disable() error {
@@ -227,6 +234,7 @@ pkg/adapters/command_lint.go → func ResolveCommandBinary(name, root string) (s
 pkg/adapters/command_lint.go → func SplitCommand(command string) ([]string, error) {
 pkg/adapters/drush_executor.go → func NewDrushExecutor(cfg DrushConfig) *DrushExecutor {
 pkg/adapters/drush_executor.go → func NewSiteAwareDrushExecutor(cfg DrushConfig, siteName, uri string) *SiteAwareDrushExecutor {
+pkg/adapters/dry_run_executor.go → func NewDryRunExecutor() *DryRunExecutor {
 pkg/adapters/fsnotify_watcher.go → func DefaultSkipDirs() []string {
 pkg/adapters/fsnotify_watcher.go → func NewFSNotifyWatcherWithOpts(routes, skipDirs []string, opts WatcherOptions) (*FSNotifyWatcher, error) {
 pkg/adapters/hybrid_watcher.go → func NewHybridWatcher(fsnotify *FSNotifyWatcher, poll *PollingWatcher, dedupWindow time.Duration, opts WatcherOptions) *HybridWatcher {

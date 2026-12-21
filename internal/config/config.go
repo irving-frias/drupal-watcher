@@ -677,6 +677,12 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+// SaveYAMLConfig writes cfg to configs/config.yaml for root using an atomic
+// write, creating the configs directory when needed.
+func (m *Manager) SaveYAMLConfig(cfg Config, root string) error {
+	return m.saveYamlConfig(cfg, root)
+}
+
 func (m *Manager) SaveConfig(cfg Config, root string) error {
 	r := getRoot(root)
 	b, err := json.MarshalIndent(cfg, "", "  ")

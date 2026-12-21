@@ -27,9 +27,20 @@ type Entry struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`
 	OK      bool   `json:"ok"`
+	Warning bool   `json:"warning,omitempty"`
+}
+
+// Options controls validation behavior.
+type Options struct {
+	// Strict treats warning entries as failures.
+	Strict bool
 }
 
 func Validate(root string) Result {
+	return ValidateWithOptions(root, Options{})
+}
+
+func ValidateWithOptions(root string, opts Options) Result {
 	res := Result{Pass: true}
 	mgr := config.NewManager()
 
@@ -47,7 +58,7 @@ func Validate(root string) Result {
 	if _, err := os.Stat(yp); err == nil {
 		res.Entries = append(res.Entries, Entry{Field: "config.yaml", Message: "Found", OK: true})
 	} else {
-		res.Entries = append(res.Entries, Entry{Field: "config.yaml", Message: "Not found (using JSON legacy)", OK: true})
+		res.Entries = append(res.Entries, Entry{Field: "config.yaml", Message: "Not found (using JSON legacy)", OK: true, Warning: true})
 	}
 
 	validateRawConfigValues(&res, mgr, root)
@@ -75,7 +86,7 @@ func Validate(root string) Result {
 	} else if profile.Major > 0 {
 		res.Entries = append(res.Entries, Entry{Field: "drupal", Message: fmt.Sprintf("Drupal major %d detected", profile.Major), OK: true})
 	} else {
-		res.Entries = append(res.Entries, Entry{Field: "drupal", Message: "Version not detected (generic defaults will be used)", OK: true})
+		res.Entries = append(res.Entries, Entry{Field: "drupal", Message: "Version not detected (generic defaults will be used)", OK: true, Warning: true})
 	}
 	if runner := profile.Runner; runner != "" {
 		res.Entries = append(res.Entries, Entry{Field: "runner", Message: fmt.Sprintf("Detected: %s", runner), OK: true})
@@ -181,13 +192,28 @@ func Validate(root string) Result {
 		}
 	}
 
+	finalizeResult(&res, opts.Strict)
+	return res
+}
+
+func finalizeResult(res *Result, strict bool) {
+	hasWarnings := false
+	for _, entry := range res.Entries {
+		if entry.Warning {
+			hasWarnings = true
+			break
+		}
+	}
+	if res.Pass && strict && hasWarnings {
+		res.Pass = false
+		res.Entries = append(res.Entries, Entry{Field: "summary", Message: "Some checks failed (warnings treated as errors by --strict)"})
+		return
+	}
 	if res.Pass {
 		res.Entries = append(res.Entries, Entry{Field: "summary", Message: "All checks passed", OK: true})
-	} else {
-		res.Entries = append(res.Entries, Entry{Field: "summary", Message: "Some checks failed"})
+		return
 	}
-
-	return res
+	res.Entries = append(res.Entries, Entry{Field: "summary", Message: "Some checks failed"})
 }
 
 var knownCommands = map[string]bool{

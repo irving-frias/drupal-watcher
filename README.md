@@ -34,7 +34,7 @@ cd /path/to/drupal/project
 vendor/bin/drupal-watcher start
 ```
 
-On first run, a `configs/config.yaml` is auto-created with defaults. Edit it to customize routes, patterns, and cache clear commands. Supported settings can also be overridden via environment variables (e.g. `DRUPAL_WATCHER_DEBOUNCE=150`).
+On first run, a `configs/config.yaml` is auto-created with defaults. To create it explicitly (for example, before committing it or before the first start), run `vendor/bin/drupal-watcher init`; use `init --force` to overwrite an existing file. Edit it to customize routes, patterns, and cache clear commands. Supported settings can also be overridden via environment variables (e.g. `DRUPAL_WATCHER_DEBOUNCE=150`).
 
 You can validate your configuration and environment with:
 
@@ -42,7 +42,7 @@ You can validate your configuration and environment with:
 vendor/bin/drupal-watcher validate
 ```
 
-This checks YAML syntax, Drupal root, detected Drupal/PHP/Drush versions, runner (DDEV/Lando), watched routes, drush, PHPCS, sites, `commandsPerPattern`, `lintCommands` (including extension key format and executable availability), `postClearCommands` (including shell syntax where `sh` is available), and explicit runtime config values (`watchMode` enum; positive `debounce`, `pollInterval`, `lintTimeoutMs`, and `eventBufferSize`). Use `vendor/bin/drupal-watcher validate --json` for machine-readable output in CI.
+This checks YAML syntax, Drupal root, detected Drupal/PHP/Drush versions, runner (DDEV/Lando), watched routes, drush, PHPCS, sites, `commandsPerPattern`, `lintCommands` (including extension key format and executable availability), `postClearCommands` (including shell syntax where `sh` is available), and explicit runtime config values (`watchMode` enum; positive `debounce`, `pollInterval`, `lintTimeoutMs`, and `eventBufferSize`). Use `vendor/bin/drupal-watcher validate --json` for machine-readable output in CI, and `validate --strict` to treat warnings (such as a legacy JSON config without `configs/config.yaml` or an undetected Drupal version) as failures.
 
 The TUI opens automatically. Events appear in real-time, and you can type commands at the prompt:
 
@@ -70,7 +70,8 @@ The watcher opens the TUI for both `start` and `watch`.
 | Command              | Description                              |
 |----------------------|------------------------------------------|
 | `start` / `watch`    | Start watching and open the TUI          |
-| `validate [root]`    | Validate config, paths, drush, PHPCS, and lint commands (`--json` supported) |
+| `validate [root]`    | Validate config, paths, drush, PHPCS, and lint commands (`--json`, `--strict`) |
+| `init [root]`        | Create `configs/config.yaml` with detected defaults (`--force` overwrites) |
 | `version`            | Show version and Go runtime              |
 | `help`               | Show usage information                   |
 
@@ -80,7 +81,10 @@ The watcher opens the TUI for both `start` and `watch`.
 |------------------------|--------------------------------------------------|
 | `[root]`               | Project root when passed as the first argument (default: current directory) |
 | `--no-tui` / `--plain` | Disable the TUI and stream plain-text events     |
-| `--json`               | Stream events as NDJSON (implies `--no-tui`) or print `validate` output as JSON |
+| `--json`               | Stream events as NDJSON (implies `--no-tui`) or print `validate`/`init` output as JSON |
+| `--dry-run`            | Simulate cache clears without executing drush or post-clear commands |
+| `--strict`             | Treat `validate` warnings as errors (`validate` only) |
+| `--force`              | Overwrite an existing `configs/config.yaml` (`init` only) |
 | `--no-color`           | Disable colors (also honors `NO_COLOR`)          |
 | `--help` / `-h`        | Show help                                        |
 | `--version` / `-V`     | Show version and Go runtime                      |
@@ -98,6 +102,12 @@ vendor/bin/drupal-watcher start --json
 ```json
 {"type":"change","time":"2026-01-02T15:04:05Z","file":"web/modules/custom/foo/foo.module","changes":1}
 {"type":"clear","time":"2026-01-02T15:04:05Z","commands":"cc plugin","durationMs":312}
+```
+
+Add `--dry-run` to simulate cache clears while exercising file watching and routing; drush and `postClearCommands` are never executed, and clear events are marked `"dryRun":true` (plain text shows `(dry-run, exit 0)`):
+
+```bash
+vendor/bin/drupal-watcher start --json --dry-run
 ```
 
 Watcher behavior is configured in `configs/config.yaml` and through the supported environment variables below. To run against another project, pass its root directly:

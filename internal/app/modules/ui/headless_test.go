@@ -36,6 +36,16 @@ func TestFormatEventText(t *testing.T) {
 		t.Fatalf("unexpected clear text: %q", clear)
 	}
 
+	dryRunClear := formatEventText(core.EngineEvent{
+		Type:      core.EventCacheClear,
+		Commands:  "cc plugin",
+		DryRun:    true,
+		Timestamp: ts,
+	})
+	if dryRunClear != "[15:04:05] clear drush cc plugin (dry-run, exit 0)" {
+		t.Fatalf("unexpected dry-run clear text: %q", dryRunClear)
+	}
+
 	errLine := formatEventText(core.EngineEvent{
 		Type:      core.EventError,
 		File:      "web/modules/custom/foo/foo.php",
@@ -68,6 +78,16 @@ func TestFormatEventJSON(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected JSON to contain %s, got %s", want, out)
 		}
+	}
+
+	dryOut := formatEventJSON(core.EngineEvent{
+		Type:      core.EventCacheClear,
+		Commands:  "cr",
+		DryRun:    true,
+		Timestamp: ts,
+	})
+	if !strings.Contains(dryOut, `"dryRun":true`) || !strings.Contains(dryOut, `"commands":"cr"`) || strings.Contains(dryOut, `"exitCode"`) {
+		t.Errorf("unexpected dry-run JSON: %s", dryOut)
 	}
 
 	errOut := formatEventJSON(core.EngineEvent{

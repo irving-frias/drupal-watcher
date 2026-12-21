@@ -965,3 +965,27 @@ func waitCondition(t *testing.T, timeout time.Duration, cond func() bool) {
 	}
 	t.Fatal("condition not met before timeout")
 }
+
+func TestPublishDrushResultPropagatesDryRun(t *testing.T) {
+	bus := eventbus.New()
+	e := &Engine{EventBus: bus}
+	got := make(chan core.EngineEvent, 1)
+	bus.Subscribe(eventbus.TopicCacheClear, func(event any) {
+		if evt, ok := event.(core.EngineEvent); ok {
+			got <- evt
+		}
+	})
+
+	e.publishDrushResult(core.ExecutionResult{DryRun: true}, "cc plugin", 1, "foo.php", "site1")
+	select {
+	case evt := <-got:
+		if !evt.DryRun {
+			t.Fatalf("expected DryRun event, got %+v", evt)
+		}
+		if evt.Commands != "cc plugin" || evt.SiteName != "site1" {
+			t.Fatalf("unexpected event fields: %+v", evt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected cache clear event")
+	}
+}

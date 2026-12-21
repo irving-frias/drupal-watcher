@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/irving-frias/drupal-watcher/internal/config"
+	"github.com/irving-frias/drupal-watcher/pkg/adapters"
 	"github.com/irving-frias/drupal-watcher/pkg/core"
+	"github.com/samber/do/v2"
 )
 
 func writeModuleFixture(t *testing.T, path, contents string) {
@@ -109,4 +111,36 @@ func TestResolveSitesRejectsUnknownConfiguredSite(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("expected unknown site alias error mentioning missing, got %v", err)
 	}
+}
+
+func TestRegisterExecutorHonorsDryRun(t *testing.T) {
+	t.Run("dry run", func(t *testing.T) {
+		i := do.New()
+		do.ProvideValue(i, &config.Config{})
+		if err := RegisterDryRun(true)(i); err != nil {
+			t.Fatal(err)
+		}
+		if err := RegisterExecutor(i); err != nil {
+			t.Fatal(err)
+		}
+		exec := do.MustInvoke[core.CommandExecutor](i)
+		if _, ok := exec.(*adapters.DryRunExecutor); !ok {
+			t.Fatalf("expected *adapters.DryRunExecutor, got %T", exec)
+		}
+	})
+
+	t.Run("normal", func(t *testing.T) {
+		i := do.New()
+		do.ProvideValue(i, &config.Config{})
+		if err := RegisterDryRun(false)(i); err != nil {
+			t.Fatal(err)
+		}
+		if err := RegisterExecutor(i); err != nil {
+			t.Fatal(err)
+		}
+		exec := do.MustInvoke[core.CommandExecutor](i)
+		if _, ok := exec.(*adapters.DrushExecutor); !ok {
+			t.Fatalf("expected *adapters.DrushExecutor, got %T", exec)
+		}
+	})
 }
