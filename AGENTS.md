@@ -67,7 +67,7 @@ ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
 - `internal/xdebug/detect.go` — Runner-aware Xdebug detection/disable (DDEV, Lando, host PHP) returning real errors when automatic disable is unavailable
 - `pkg/core/` — Domain interfaces (`Watcher`, `CommandExecutor`, `EventFilter`, `LintChecker`) and models
 - `pkg/adapters/` — Adapter implementations (fsnotify, polling_watcher, hybrid_watcher, drush_executor, dry_run_executor, regex_filter, php_lint, phpcs_lint, yaml_lint, yaml_schema, command_lint, lint_cache, slog_logger)
-- `.github/workflows/build.yml` — CI tests with `-race` + coverage, 60% coverage threshold, `test-macos` job, `project_map.md` drift check, `go vet`, `golangci-lint`, `govulncheck`, binary smoke test, PHP installer lint/tests; release builds, SHA-256 generation (`.sha256` per asset + `SHA256SUMS`), publishing and automatic patch bump
+- `.github/workflows/build.yml` — CI tests with `-race` + coverage, 60% coverage threshold, `test-macos` job (`macos-15-intel`), `project_map.md` drift check, `go vet`, `golangci-lint`, `govulncheck`, binary smoke test, PHP installer lint/tests; release builds, SHA-256 generation (`.sha256` per asset + `SHA256SUMS`), publishing and automatic patch bump
 - `.github/dependabot.yml` — Weekly grouped PRs for Go modules and GitHub Actions, plus Composer metadata
 - `.golangci.yml` — v2 config using the standard linter set
 
